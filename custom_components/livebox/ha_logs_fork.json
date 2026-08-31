@@ -36,10 +36,22 @@
     "switch.py"
   ],
   "validation_contract": {
-    "canonical_catalog_sources": ["inventory", "static_home", "static_guest"],
+    "canonical_catalog_sources": [
+      "inventory",
+      "static_home",
+      "static_guest"
+    ],
     "ha_name_is_authoritative": true,
     "purge_requires_all_sources_fresh": true,
     "wan_switch_requires_inventory_support": true,
     "guest_and_home_dhcp_are_distinct": true
+  },
+  "development_tooling": {
+    "source_commit": "ff5e44501618994f20492bdab0ec80bbc4467e3c",
+    "files": [
+      "pyproject.toml",
+      "uv.lock"
+    ],
+    "purpose": "Python 3.14 CI/test dependency refresh only; no upstream runtime code merged"
   }
 }

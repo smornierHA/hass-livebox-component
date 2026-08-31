@@ -9,6 +9,7 @@
 - **Dépôt publié :** `smornierHA/hass-livebox-component`
 - **Branche maintenue :** `livebox-l2.17c`
 - **Correctif upstream 2.5.6 fusionné :** Recorder / attributs non enregistrés (`ca5c291`)
+- **Outillage de test :** `pyproject.toml` et `uv.lock` repris du commit upstream `ff5e445` pour Python 3.14, sans fusion de code runtime.
 - **Politique :** une mise à jour HACS directe depuis le dépôt upstream est interdite, car elle écraserait les adaptations HA-LOGS.
 
 ## Responsabilités locales principales

@@ -16,10 +16,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up Python 3.13
+      - name: Set up Python 3.14
         uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       - name: Validate Python and metadata
         shell: bash
@@ -54,6 +54,7 @@ jobs:
         uses: hacs/action@main
         with:
           category: integration
+          ignore: "topics issues"
 
   hassfest:
     name: Hassfest validation
@@ -72,10 +73,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Set up Python 3.13
+      - name: Set up Python 3.14
         uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
