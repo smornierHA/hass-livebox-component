@@ -1,0 +1,94 @@
+---
+name: Refresh HA-LOGS L2.17C lock
+
+on:
+  push:
+    branches: [transfer-l2.17c]
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-lock:
+    if: github.repository == 'smornierHA/hass-livebox-component'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out maintained branch
+        uses: actions/checkout@v7
+        with:
+          ref: livebox-l2.17c
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Regenerate dependency lock
+        run: uv lock --upgrade
+
+      - name: Sync development environment
+        run: uv sync --group dev
+
+      - name: Run upstream regression tests
+        run: uv run pytest -ra
+
+      - name: Validate production snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q custom_components/livebox
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          integration = Path("custom_components/livebox")
+          manifest = json.loads((integration / "manifest.json").read_text(encoding="utf-8"))
+          metadata_path = integration / "ha_logs_fork.json"
+          metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+          assert manifest["domain"] == "livebox"
+          assert manifest["version"] == "2.5.7"
+
+          metadata["development_tooling"] = {
+              "source_commit": "8df9fcb562088300a25dbc6f6a96cc0dbd6f9c59",
+              "files": ["pyproject.toml", "uv.lock"],
+              "purpose": (
+                  "Python 3.14 test tooling initialized from upstream; "
+                  "uv.lock regenerated with uv lock --upgrade; no upstream runtime code merged"
+              ),
+          }
+          metadata_path.write_text(
+              json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+
+          documentation_path = integration / "HA_LOGS_FORK.md"
+          documentation = documentation_path.read_text(encoding="utf-8")
+          documentation = documentation.replace(
+              "- **Outillage de test :** `pyproject.toml` et `uv.lock` repris du commit upstream `ff5e445` pour Python 3.14, sans fusion de code runtime.",
+              "- **Outillage de test :** `pyproject.toml` initialisé depuis le correctif upstream `8df9fcb` et `uv.lock` régénéré sous Python 3.14, sans fusion de code runtime.",
+          )
+          documentation_path.write_text(documentation, encoding="utf-8")
+          PY
+          find custom_components/livebox -type d -name __pycache__ -prune -exec rm -rf {} +
+          find custom_components/livebox -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+
+      - name: Commit refreshed lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add uv.lock custom_components/livebox/ha_logs_fork.json custom_components/livebox/HA_LOGS_FORK.md
+          if git diff --cached --quiet; then
+            echo "Dependency lock already current"
+            exit 0
+          fi
+          git commit -m 'chore(ci): regenerate Python 3.14 dependency lock'
+          git push origin HEAD:livebox-l2.17c
