@@ -1,6 +1,6 @@
 {
-  "name": "Orange Livebox routeur",
+  "name": "Orange Livebox — HA-LOGS L2.17C",
   "country": "FR",
-  "homeassistant": "2025.5.0",
+  "homeassistant": "2026.8.1",
   "render_readme": true
 }

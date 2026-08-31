@@ -1,99 +1,65 @@
-# Orange Livebox Router
+# Orange Livebox — HA-LOGS L2.17C
 
-This a _custom component_ for [Home Assistant](https://www.home-assistant.io/).
-The `livebox` integration allows you to observe and control [Livebox router](http://www.orange.fr/).
+Fork maintenu pour l’installation **HA-LOGS** de `smornierHA`.
 
-There is currently support for the following device types within Home Assistant:
+- **Version du fork :** `2.5.7`
+- **Révision fonctionnelle :** `L2.17C-r1`
+- **Base upstream :** [`cyr-ius/hass-livebox-component`](https://github.com/cyr-ius/hass-livebox-component) `2.5.6`
+- **Branche locale maintenue :** `livebox-l2.17c`
+- **Domaine Home Assistant conservé :** `livebox`
 
-- Sensor with traffic metrics
-- Binary Sensor with wan status , public ip , private ip
-- Device tracker for connected devices (via option add wired devices)
-- Switch for enable/disable Wireless and Guest Wifi
-- Press button to restart box
-- Press button to ring phone
-- Press button to clear calls
+> [!WARNING]
+> Ne pas installer une mise à jour provenant directement du dépôt upstream par-dessus ce fork : elle écraserait les adaptations HA-LOGS. Toute nouvelle version upstream doit d’abord faire l’objet d’une comparaison et d’une fusion sélective.
 
-![GitHub release](https://img.shields.io/github/release/Cyr-ius/hass-livebox-component)
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/hacs/integration)
-![downloads](https://img.shields.io/badge/dynamic/json?color=41BDF5&logo=home-assistant&label=integration%20usage&suffix=%20installs&cacheSeconds=15600&url=https://analytics.home-assistant.io/custom_integrations.json&query=$.livebox.total)
+## Installation avec HACS
 
-## Development
+Ce dépôt est destiné à être ajouté comme **dépôt personnalisé de type Integration** dans HACS :
 
-This repository uses [`uv`](https://docs.astral.sh/uv/) for local development.
+```text
+https://github.com/smornierHA/hass-livebox-component
+```
+
+Télécharger ensuite la release stable **`2.5.7`**, puis redémarrer Home Assistant. Le domaine restant `livebox`, la configuration existante de l’intégration est conservée ; seule l’origine des fichiers suivis par HACS change.
+
+[![Ouvrir ce dépôt dans HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=smornierHA&repository=hass-livebox-component&category=integration)
+
+## Apports HA-LOGS L2.17C
+
+- catalogue canonique par MAC combinant l’inventaire Livebox, les réservations DHCP Home et les réservations DHCP Guest ;
+- conservation des identités Home Assistant, y compris pour les clients hors ligne ou visibles uniquement dans DHCP ;
+- nom Home Assistant comme source de vérité, avec réalignement contrôlé vers la Livebox ;
+- whitelist explicite et distincte des réservations DHCP ;
+- création et suppression sécurisées des réservations DHCP Home/Guest ;
+- contrôle WAN par équipement uniquement lorsqu’il est réellement supporté ;
+- services avec `dry_run`, vérifications de fraîcheur et refus des opérations ambiguës ;
+- compteurs et diagnostics bornés pour la console réseau ;
+- correctif upstream 2.5.6 limitant les attributs enregistrés par Recorder.
+
+Les détails d’architecture, les règles de fusion et la checklist de validation sont documentés dans [`custom_components/livebox/HA_LOGS_FORK.md`](custom_components/livebox/HA_LOGS_FORK.md).
+
+## Politique des branches
+
+- `master` reste le miroir de l’upstream ;
+- `livebox-l2.17c` porte la version HA-LOGS ;
+- les releases HACS sont créées depuis la branche HA-LOGS ;
+- chaque intégration d’une nouvelle release upstream doit conserver un commit de base identifiable et un delta local auditable.
+
+## Crédit upstream
+
+Le composant d’origine est développé par [`cyr-ius`](https://github.com/cyr-ius). Les fonctionnalités générales de connexion à la Livebox, les plateformes Home Assistant et la bibliothèque `aiosysbus` proviennent du projet upstream.
+
+## Développement et validation
+
+Le dépôt utilise `uv` pour l’environnement de développement :
 
 ```bash
 uv sync --group dev
-uv run pytest
-uv run pyrefly check custom_components tests
-uv run pre-commit run --all-files
+uv run pytest -ra
 ```
 
-## Configuration
+La branche HA-LOGS exécute également :
 
-The preferred way to setup the Orange Livebox platform is by enabling the discovery component.
-
-Add Livebox module via HACS
-
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cyr-ius&repository=hass-livebox-component&category=integration)
-
-Add your device via the Integration menu
-
-[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=livebox)
-
-### Initial setup
-
-You must have set a password for your Livebox router web administration page.
-
-The first time Home Assistant will connect to your Livebox, you will need to specify the password of livebox.
-
-### Options configure
-
-You can use the Configure button to change the following options:
-
-- Wired tracking (default: **No**): I track wired equipment
-- Wireless tracking (default: **Yes**): I track wireless equipment
-- Timeout tracking (default: **300 seconds**) : Time before the device is considered disconnected (Some iOS devices tend to disconnect/reconnect to networks unexpectedly)
-- Track devices (default: **Active**):
-  - All: Displays all active or inactive devices
-
-  - Active: Displays only active devices (that have an IP address)
-
-### Supported routers
-
-Only the routers with Livebox OS are supported:
-
-- Livebox 3
-- Livebox 4
-- Livebox 5
-- Livebox 6
-- Livebox 7
-- Livebox W7
-- KPN Box 12 (Firmware: V12.C.23.04.36)
-- Sagemcom f@st 5656
-- Livebox Nautilus (Arcadyan)
-
-### Unsupported routers
-
-Despite being labelled "Livebox", the following router models **cannot** be supported:
-
-- Arcadyan PRV3399 (["Livebox Plus"](https://ayuda.orange.es/dispositivos-y-routers/2381-router-livebox-plus))
-- Arcadyan ERV33AX349B-LT (ARLTFIBRA6 or ["Livebox 6+"](https://ayuda.orange.es/dispositivos-y-routers/2755-router-livebox-6plus))
-- ZTE ZTEGLB7xxxxxx (["Livebox 7 ZTE"](https://ayuda.orange.es/dispositivos-y-routers/3220-router-livebox-7))
-
-## Presence Detection
-
-This platform offers presence detection by keeping track of the
-devices connected to a [Livebox](http://www.orange.fr/) router.
-
-Ability to disable this option by integration options
-
-### Notes
-
-Note that the Livebox waits for some time before marking a device as inactive, meaning that there will be a small delay (1 or 2 minutes) between the time you disconnect a device and the time it will appear as "away" in Home Assistant.
-
-You should take this into account when specifying the `consider_home` parameter.
-On the contrary, the Livebox immediately reports devices newly connected, so they should appear as "home" almost instantly, as soon as Home Assistant refreshes the devices states.
-
-## Sensor
-
-This platform offers you sensors to monitor a Livebox router. The monitored conditions are instant upload and download rates in Mb/s.
+- validation HACS ;
+- Hassfest ;
+- compilation statique Python et validation des métadonnées ;
+- suite de tests upstream.

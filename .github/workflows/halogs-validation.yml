@@ -1,0 +1,89 @@
+---
+name: Validate HA-LOGS Livebox fork
+
+on:
+  push:
+    branches: [livebox-l2.17c]
+  pull_request:
+    branches: [livebox-l2.17c]
+  workflow_dispatch:
+
+jobs:
+  static:
+    name: Static snapshot checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Validate Python and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q custom_components/livebox
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          integration = Path("custom_components/livebox")
+          manifest = json.loads((integration / "manifest.json").read_text(encoding="utf-8"))
+          metadata = json.loads((integration / "ha_logs_fork.json").read_text(encoding="utf-8"))
+          assert manifest["domain"] == "livebox"
+          assert manifest["version"] == "2.5.7"
+          assert metadata["release_version"] == manifest["version"]
+          assert metadata["release_branch"] == "livebox-l2.17c"
+          for path in [integration / "strings.json", *sorted((integration / "translations").glob("*.json"))]:
+              json.loads(path.read_text(encoding="utf-8"))
+          PY
+          find custom_components/livebox -type d -name __pycache__ -prune -exec rm -rf {} +
+          find custom_components/livebox -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Run HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    name: Hassfest validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Run hassfest
+        uses: home-assistant/actions/hassfest@master
+
+  pytest:
+    name: Upstream regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Sync development environment
+        run: uv sync --group dev
+
+      - name: Run pytest
+        run: uv run pytest -ra

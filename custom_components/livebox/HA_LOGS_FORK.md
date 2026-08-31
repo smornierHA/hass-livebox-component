@@ -5,6 +5,9 @@
 - **Fork local :** HA-LOGS Livebox L2.17C
 - **Base upstream intégrée :** `cyr-ius/hass-livebox-component` **2.5.6**
 - **Révision locale :** `L2.17C-r1`
+- **Version HACS du fork :** `2.5.7`
+- **Dépôt publié :** `smornierHA/hass-livebox-component`
+- **Branche maintenue :** `livebox-l2.17c`
 - **Correctif upstream 2.5.6 fusionné :** Recorder / attributs non enregistrés (`ca5c291`)
 - **Politique :** une mise à jour HACS directe depuis le dépôt upstream est interdite, car elle écraserait les adaptations HA-LOGS.
 
@@ -45,4 +48,8 @@
 
 ## Publication distante
 
-Le répertoire actif constitue désormais la **working tree du fork local** et porte explicitement la base 2.5.6. La publication dans un dépôt GitHub dédié reste nécessaire pour que HACS suive notre fork plutôt que l’upstream. Jusqu’à cette publication, ce fichier et `ha_logs_fork.json` sont la source de vérité de versionnement et toute mise à jour upstream reste bloquée.
+- Le dépôt publié est `smornierHA/hass-livebox-component`.
+- `master` reste le miroir de l’upstream et ne doit pas recevoir les adaptations HA-LOGS.
+- `livebox-l2.17c` porte la branche locale maintenue.
+- La release HACS stable du présent état est `2.5.7` (`L2.17C-r1`).
+- Toute évolution upstream doit être comparée à la base connue avant fusion sélective dans la branche locale.

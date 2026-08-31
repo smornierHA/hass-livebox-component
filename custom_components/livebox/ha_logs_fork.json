@@ -1,9 +1,13 @@
 {
   "fork_name": "HA-LOGS Livebox L2.17C",
   "local_revision": "L2.17C-r1",
+  "release_version": "2.5.7",
+  "repository": "smornierHA/hass-livebox-component",
+  "release_branch": "livebox-l2.17c",
   "upstream": {
     "repository": "cyr-ius/hass-livebox-component",
     "base_release": "2.5.6",
+    "base_commit": "f1fe858fecc2e58647cd0b0ffb85a8ebb08a0373",
     "selectively_merged_commits": [
       {
         "sha": "ca5c2918cf13ade2787b834331805a3e872f44e0",
@@ -14,18 +18,21 @@
   "direct_upstream_hacs_update_allowed": false,
   "runtime_domain": "livebox",
   "modified_files": [
+    "HA_LOGS_FORK.md",
     "__init__.py",
+    "binary_sensor.py",
+    "button.py",
     "catalog.py",
     "config_flow.py",
     "const.py",
     "coordinator.py",
     "device_tracker.py",
     "entity.py",
+    "ha_logs_fork.json",
     "helpers.py",
     "l217c_services.py",
     "manifest.json",
     "sensor.py",
-    "services.yaml",
     "switch.py"
   ],
   "validation_contract": {
