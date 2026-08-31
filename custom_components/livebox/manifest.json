@@ -1,6 +1,6 @@
 {
   "domain": "livebox",
-  "name": "Orange Livebox",
+  "name": "Orange Livebox — HA-LOGS L2.17C",
   "codeowners": ["@cyr-ius"],
   "config_flow": true,
   "dependencies": ["ssdp"],

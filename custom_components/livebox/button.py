@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import LiveboxConfigEntry
-from .const import CLEARCALLS_ICON, RESTART_ICON, RING_ICON
+from .const import CLEARCALLS_ICON, DOMAIN, RESTART_ICON, RING_ICON
 from .coordinator import LiveboxDataUpdateCoordinator
 from .entity import LiveboxEntity
 
@@ -47,6 +47,15 @@ BUTTON_TYPES: Final[tuple[LiveboxButtonEntityDescription, ...]] = (
     ),
 )
 
+# HA-LOGS LIVEBOX L2.10 — manual bulk realignment control.
+# The button delegates to the already validated bulk service so it inherits
+# whitelist, DHCP-static, inventory, stable-name, locking and verification gates.
+SYNC_NAMES_BUTTON_DESCRIPTION: Final = ButtonEntityDescription(
+    key="sync_client_names",
+    name="Réaligner les noms Livebox",
+    icon="mdi:sync",
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -56,7 +65,31 @@ async def async_setup_entry(
     """Set up the sensors."""
     coordinator = entry.runtime_data
     entities = [Button(coordinator, description) for description in BUTTON_TYPES]
+    entities.append(SyncClientNamesButton(coordinator, SYNC_NAMES_BUTTON_DESCRIPTION))
     async_add_entities(entities)
+
+
+class SyncClientNamesButton(LiveboxEntity, ButtonEntity):
+    """Manually realign eligible Livebox client names from Home Assistant."""
+
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        coordinator: LiveboxDataUpdateCoordinator,
+        description: ButtonEntityDescription,
+    ) -> None:
+        """Initialize the bulk name-sync button."""
+        super().__init__(coordinator, description)
+
+    async def async_press(self) -> None:
+        """Dispatch a guarded bulk realignment without blocking the UI."""
+        await self.hass.services.async_call(
+            DOMAIN,
+            "sync_client_names",
+            {"dry_run": False},
+            blocking=False,
+        )
 
 
 class Button(LiveboxEntity, ButtonEntity):  # pyrefly: ignore[inconsistent-inheritance]

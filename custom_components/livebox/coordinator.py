@@ -18,14 +18,22 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util.dt import DEFAULT_TIME_ZONE, UTC
 
 from .const import (
+    CONF_DEVICE_TRACKER_CREATION,
     CONF_DISPLAY_DEVICES,
+    CONF_KNOWN_CLIENTS,
+    CONF_MANAGED_CLIENTS,
     CONF_LAN_TRACKING,
     CONF_USE_TLS,
+    CONF_WAN_ACCESS_SWITCH_CREATION,
     CONF_VERIFY_TLS,
     CONF_WIFI_TRACKING,
+    DEFAULT_DEVICE_TRACKER_CREATION,
     DEFAULT_DISPLAY_DEVICES,
     DEFAULT_LAN_TRACKING,
+    DEFAULT_WAN_ACCESS_SWITCH_CREATION,
     DEFAULT_WIFI_TRACKING,
+    ENTITY_CREATION_DISABLED,
+    ENTITY_CREATION_KNOWN_ONLY,
     DOMAIN,
 )
 from .helpers import find_item
@@ -108,6 +116,33 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             devices, device_counters = await self.async_get_devices(
                 lan_tracking, wifi_tracking, set(topology_repeaters)
             )
+            # HA-LOGS LIVEBOX L2.4: read the router's complete remembered
+            # inventory separately from the Active-only tracking set. This data
+            # never drives online counts, entity creation, or WAN schedule calls.
+            device_inventory = await self.async_get_device_inventory()
+            # HA-LOGS LIVEBOX L2.5: DHCP static reservations are the canonical
+            # validated main network on this installation. They are read
+            # separately from both Active clients and the router memory list.
+            dhcp_static_leases = await self.async_get_dhcp_static_leases()
+
+            # HA-LOGS LIVEBOX L1: classify from Livebox semantics, not ETH0 alone.
+            dhcp_leases = await self.async_get_dhcp_leases()
+            guest_dhcp_leases = await self.async_get_dhcp_leases("guest")
+            guest_macs = {
+                self.normalize_mac(lease.get("Mac Address"))
+                for lease in guest_dhcp_leases
+                if lease.get("Mac Address")
+            }
+            for device in devices.values():
+                device["NetworkType"] = self.classify_network_type(device, guest_macs)
+            for device in device_inventory.values():
+                device["NetworkType"] = self.classify_network_type(device, guest_macs)
+            device_counters = self.count_network_types(devices)
+            client_summary = self.build_client_summary(devices)
+            inventory_summary = self.build_inventory_summary(device_inventory, devices)
+            dhcp_static_summary = self.build_dhcp_static_summary(
+                dhcp_static_leases, device_inventory, devices
+            )
             callers, cmissed = await self.async_get_callers()
 
             await self.async_detect_new_dvices(devices)
@@ -116,6 +151,11 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "cmissed": cmissed,
                 "callers": callers,
                 "devices": devices,
+                "device_inventory": device_inventory,
+                "client_summary": client_summary,
+                "inventory_summary": inventory_summary,
+                "dhcp_static_leases": dhcp_static_leases,
+                "dhcp_static_summary": dhcp_static_summary,
                 "dsl_status": await self.async_get_dsl_status(),
                 "infos": infos,
                 "nmc": await self.async_get_nmc(),
@@ -124,9 +164,11 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "guest_wifi": await self.async_is_guest_wifi(),
                 "count_wired_devices": device_counters["wired"],
                 "count_wireless_devices": device_counters["wireless"],
-                "devices_wan_access": {
-                    key: await self.async_get_device_schedule(key) for key in devices
-                },
+                # HA-LOGS LIVEBOX L2.17C-PERF: keep the legacy key for
+                # compatibility, but stop polling Scheduler once per active client.
+                # WAN block state now comes from Devices.WANAccess/tags, while an
+                # exact Schedule read is still performed on demand by WAN actions.
+                "devices_wan_access": {},
                 "ddns": await self.async_get_ddns(),
                 "wifi_stats": await self.async_get_wifi_stats(),
                 "fiber_status": await self.async_get_fiber_status(),
@@ -136,8 +178,8 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "topology_repeaters": topology_repeaters,
                 "lan": await self.async_get_lan(devices),
                 "upnp": await self.async_get_port_forwarding(),
-                "dhcp_leases": await self.async_get_dhcp_leases(),
-                "guest_dhcp_leases": await self.async_get_dhcp_leases("guest"),
+                "dhcp_leases": dhcp_leases,
+                "guest_dhcp_leases": guest_dhcp_leases,
                 "stats": await self.async_get_results(),
             }
         except AiosysbusException as error:
@@ -204,24 +246,378 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                     repeater_keys or set()
                 ):
                     continue
-                # Repeaters are needed for Home Assistant's via_device topology even
-                # when generic LAN tracking is disabled, so we keep only the
-                # Ethernet devices that buildTopology identified as repeaters.
                 tracked_device = devices_tracker.setdefault(device_key, {})
                 if isinstance(tracked_device, dict):
                     tracked_device.update(device)
 
         return devices_tracker, device_counters
 
+    async def async_get_device_inventory(self) -> dict[str, Any]:
+        """Get the complete client inventory remembered by the Livebox."""
+        parameters = {
+            "expression": {
+                "wifi": 'wifi && (edev || hnid) and .PhysAddress!=""',
+                "eth": 'eth && (edev || hnid) and .PhysAddress!=""',
+            }
+        }
+        raw_devices = (
+            await self._make_request(self.api.devices.async_get_devices, parameters)
+        ).get("status", {})
+        inventory: dict[str, Any] = {}
+        for mode in ("wifi", "eth"):
+            for device in raw_devices.get(mode, {}):
+                if device.get("Key"):
+                    inventory.setdefault(device.get("Key"), {}).update(device)
+        return inventory
+
+    async def async_get_dhcp_static_leases(self) -> list[dict[str, Any]]:
+        """Return configured DHCP static reservations, normalized by MAC."""
+        response = await self._make_request(self.api.dhcp.async_get_dhcp_staticleases)
+        payload: Any = response.get("status")
+        if payload is None:
+            payload = response.get("data", response)
+
+        reservations: dict[str, dict[str, Any]] = {}
+
+        def compact_key(value: Any) -> str:
+            return "".join(char for char in str(value).lower() if char.isalnum())
+
+        def first_value(item: dict[str, Any], candidates: set[str]) -> Any:
+            for key, value in item.items():
+                if compact_key(key) in candidates and value not in (None, ""):
+                    return value
+            return None
+
+        def walk(node: Any) -> None:
+            if isinstance(node, dict):
+                mac_raw = first_value(
+                    node, {"macaddress", "macaddr", "mac", "physaddress"}
+                )
+                ip_raw = first_value(
+                    node, {"ipaddress", "ipaddr", "ipv4address", "ip"}
+                )
+                mac = self.normalize_mac(mac_raw)
+                if mac and ip_raw:
+                    name_raw = first_value(
+                        node, {"friendlyname", "hostname", "devicename", "name"}
+                    )
+                    enabled_raw = first_value(node, {"enable", "enabled"})
+                    current = reservations.get(mac, {})
+                    name = str(name_raw or current.get("name") or "").strip()
+                    reservations[mac] = {
+                        "mac": mac,
+                        "ip": str(ip_raw).strip(),
+                        "name": name or None,
+                        "enabled": (
+                            enabled_raw
+                            if isinstance(enabled_raw, bool)
+                            else current.get("enabled")
+                        ),
+                    }
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, (list, tuple, set)):
+                for value in node:
+                    walk(value)
+
+        walk(payload)
+        return sorted(reservations.values(), key=lambda item: item["mac"])
+
+    @staticmethod
+    def normalize_mac(value: Any) -> str:
+        if value is None:
+            return ""
+        return str(value).strip().replace("-", ":").upper()
+
+    @classmethod
+    def classify_network_type(cls, device: dict[str, Any], guest_macs: set[str] | None = None) -> str:
+        """Classify as wired, wifi, guest_wifi or unknown; Tags outrank ETH0."""
+        mac = cls.normalize_mac(device.get("Key") or device.get("PhysAddress"))
+        interface_name = str(device.get("InterfaceName") or "").lower()
+        raw_tags = device.get("Tags", "")
+        if isinstance(raw_tags, str):
+            tags = {item.lower() for item in raw_tags.replace(",", " ").split()}
+        elif isinstance(raw_tags, (list, tuple, set)):
+            tags = {str(item).lower() for item in raw_tags}
+        else:
+            tags = set()
+        if ((mac and guest_macs and mac in guest_macs) or "guest" in tags or "guest" in interface_name):
+            return "guest_wifi"
+        if ("wifi" in tags or interface_name.startswith(("vap", "wlan", "wl")) or bool(device.get("OperatingFrequencyBand"))):
+            return "wifi"
+        if "eth" in tags or interface_name.startswith("eth"):
+            return "wired"
+        return "unknown"
+
+    @staticmethod
+    def is_locally_administered_mac(value: Any) -> bool:
+        try:
+            first_octet = int(str(value).replace("-", ":").split(":")[0], 16)
+        except (TypeError, ValueError, IndexError):
+            return False
+        return bool(first_octet & 0x02)
+
+    @staticmethod
+    def wan_block_state(device: dict[str, Any] | None) -> tuple[bool, str]:
+        if not isinstance(device, dict):
+            return False, ""
+        wan = device.get("WANAccess", {}) or {}
+        raw_reason = wan.get("BlockedReasons") if isinstance(wan, dict) else ""
+        if isinstance(raw_reason, (list, tuple, set)):
+            reason = ",".join(str(value).strip() for value in raw_reason if str(value).strip())
+        else:
+            reason = str(raw_reason or "").strip()
+        raw_tags = device.get("Tags", "")
+        if isinstance(raw_tags, str):
+            tags = {item.casefold() for item in raw_tags.replace(",", " ").split()}
+        elif isinstance(raw_tags, (list, tuple, set)):
+            tags = {str(item).casefold() for item in raw_tags}
+        else:
+            tags = set()
+        blocked = bool(reason) or "wan-blocked" in tags
+        if blocked and not reason and "wan-blocked" in tags:
+            reason = "TimeOfDay"
+        return blocked, reason
+
+    @classmethod
+    def wan_block_fields(cls, device: dict[str, Any] | None) -> dict[str, Any]:
+        blocked, reason = cls.wan_block_state(device)
+        return {"wan_blocked": blocked, "wan_block_reason": reason or None}
+
+    def known_client_keys(self) -> set[str]:
+        raw = self.config_entry.options.get(CONF_KNOWN_CLIENTS, "")
+        if isinstance(raw, str):
+            values = raw.replace("\n", ",").replace(";", ",").split(",")
+        elif isinstance(raw, (list, tuple, set)):
+            values = list(raw)
+        else:
+            values = []
+        return {normalized for value in values if (normalized := self.normalize_mac(value))}
+
+    def managed_client_keys(self) -> set[str]:
+        raw = self.config_entry.options.get(CONF_MANAGED_CLIENTS, "")
+        if isinstance(raw, str):
+            values = raw.replace("\n", ",").replace(";", ",").split(",")
+        elif isinstance(raw, (list, tuple, set)):
+            values = list(raw)
+        else:
+            values = []
+        return {
+            normalized
+            for value in values
+            if (normalized := self.normalize_mac(value))
+        }
+
+    def should_create_client_entity(self, device_key: str, option_key: str) -> bool:
+        if option_key == CONF_DEVICE_TRACKER_CREATION:
+            default_mode = DEFAULT_DEVICE_TRACKER_CREATION
+        elif option_key == CONF_WAN_ACCESS_SWITCH_CREATION:
+            default_mode = DEFAULT_WAN_ACCESS_SWITCH_CREATION
+        else:
+            default_mode = "all"
+        mode = self.config_entry.options.get(option_key, default_mode)
+        if mode == ENTITY_CREATION_DISABLED:
+            return False
+        if mode == ENTITY_CREATION_KNOWN_ONLY:
+            normalized = self.normalize_mac(device_key)
+            return (
+                normalized in self.known_client_keys()
+                or normalized in self.managed_client_keys()
+            )
+        return True
+
+    def count_network_types(self, devices: dict[str, dict[str, Any]]) -> dict[str, int]:
+        counts = {"wireless": 0, "wired": 0}
+        for device in devices.values():
+            network_type = device.get("NetworkType", "unknown")
+            if network_type in ("wifi", "guest_wifi"):
+                counts["wireless"] += 1
+            elif network_type == "wired":
+                counts["wired"] += 1
+        return counts
+
+    def build_client_summary(self, devices: dict[str, dict[str, Any]]) -> dict[str, Any]:
+        known = self.known_client_keys()
+        counts = {"online": len(devices), "wifi": 0, "ethernet": 0, "guest": 0, "known": 0, "unknown": 0}
+        unknown_clients: list[dict[str, Any]] = []
+        guest_clients: list[dict[str, Any]] = []
+        for key, device in devices.items():
+            network_type = device.get("NetworkType", "unknown")
+            normalized = self.normalize_mac(key)
+            is_known = normalized in known
+            client = {
+                "name": device.get("Name") or "Unknown",
+                "mac": normalized or key,
+                "ip": device.get("IPAddress"),
+                "network_type": network_type,
+                "private_mac": self.is_locally_administered_mac(key),
+                "known": is_known,
+                **self.wan_block_fields(device),
+            }
+            if network_type == "wifi":
+                counts["wifi"] += 1
+            elif network_type == "guest_wifi":
+                counts["wifi"] += 1
+                counts["guest"] += 1
+                if len(guest_clients) < 25:
+                    guest_clients.append(client)
+            elif network_type == "wired":
+                counts["ethernet"] += 1
+            if is_known:
+                counts["known"] += 1
+            else:
+                counts["unknown"] += 1
+                if len(unknown_clients) < 25:
+                    unknown_clients.append(client)
+        return {**counts, "unknown_clients": unknown_clients, "guest_clients": guest_clients}
+
+    def build_inventory_summary(
+        self,
+        inventory: dict[str, dict[str, Any]],
+        active_devices: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        known = self.known_client_keys()
+        active_macs = {
+            normalized
+            for key in active_devices
+            if (normalized := self.normalize_mac(key))
+        }
+        inventory_macs: set[str] = set()
+        unwhitelisted_clients: list[dict[str, Any]] = []
+        for key, device in inventory.items():
+            normalized = self.normalize_mac(key)
+            if not normalized:
+                continue
+            inventory_macs.add(normalized)
+            if normalized in known:
+                continue
+            unwhitelisted_clients.append(
+                {
+                    "name": device.get("Name") or "Unknown",
+                    "mac": normalized,
+                    "active": normalized in active_macs or device.get("Active") is True,
+                    "network_type": device.get("NetworkType", "unknown"),
+                    "private_mac": self.is_locally_administered_mac(normalized),
+                    **self.wan_block_fields(device),
+                }
+            )
+        unwhitelisted_clients.sort(
+            key=lambda item: (
+                not item["active"], str(item["name"]).casefold(), item["mac"]
+            )
+        )
+        return {
+            "total": len(inventory_macs),
+            "macs": sorted(inventory_macs),
+            "unwhitelisted": len(unwhitelisted_clients),
+            "unwhitelisted_clients": unwhitelisted_clients,
+        }
+
+    def build_dhcp_static_summary(
+        self,
+        static_leases: list[dict[str, Any]],
+        inventory: dict[str, dict[str, Any]],
+        active_devices: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        known = self.known_client_keys()
+        active_by_mac = {
+            self.normalize_mac(key): value
+            for key, value in active_devices.items()
+            if self.normalize_mac(key)
+        }
+        inventory_by_mac = {
+            self.normalize_mac(key): value
+            for key, value in inventory.items()
+            if self.normalize_mac(key)
+        }
+        static_clients: list[dict[str, Any]] = []
+        static_macs: set[str] = set()
+        reservations: dict[str, str] = {}
+        generic_names = {"", "équipement", "equipement", "unknown", "no name"}
+        for lease in static_leases:
+            mac = self.normalize_mac(lease.get("mac"))
+            if not mac:
+                continue
+            static_macs.add(mac)
+            reservations[mac] = str(lease.get("ip") or "")
+            source = active_by_mac.get(mac) or inventory_by_mac.get(mac) or {}
+            configured_name = str(lease.get("name") or "").strip()
+            source_name = str(source.get("Name") or "").strip()
+            display_name = configured_name
+            if display_name.casefold() in generic_names and source_name:
+                display_name = source_name
+            if not display_name:
+                display_name = source_name or "Équipement"
+            static_clients.append(
+                {
+                    "name": display_name,
+                    "mac": mac,
+                    "ip": reservations[mac],
+                    "active": mac in active_by_mac,
+                    "network_type": source.get("NetworkType", "unknown"),
+                    "known": mac in known,
+                    "enabled": lease.get("enabled"),
+                    **self.wan_block_fields(source),
+                }
+            )
+        static_clients.sort(
+            key=lambda item: (
+                not item["active"], str(item["name"]).casefold(), item["mac"]
+            )
+        )
+        static_only_clients = [item for item in static_clients if not item["known"]]
+        whitelist_only_clients: list[dict[str, Any]] = []
+        for mac in sorted(known - static_macs):
+            source = active_by_mac.get(mac) or inventory_by_mac.get(mac) or {}
+            whitelist_only_clients.append(
+                {
+                    "name": source.get("Name") or mac,
+                    "mac": mac,
+                    "active": mac in active_by_mac,
+                    "network_type": source.get("NetworkType", "unknown"),
+                    **self.wan_block_fields(source),
+                }
+            )
+        memory_outside_static_clients: list[dict[str, Any]] = []
+        for mac, device in inventory_by_mac.items():
+            if mac in static_macs:
+                continue
+            memory_outside_static_clients.append(
+                {
+                    "name": device.get("Name") or "Unknown",
+                    "mac": mac,
+                    "active": mac in active_by_mac or device.get("Active") is True,
+                    "network_type": device.get("NetworkType", "unknown"),
+                    "private_mac": self.is_locally_administered_mac(mac),
+                    "known": mac in known,
+                    **self.wan_block_fields(device),
+                }
+            )
+        memory_outside_static_clients.sort(
+            key=lambda item: (
+                not item["active"], str(item["name"]).casefold(), item["mac"]
+            )
+        )
+        return {
+            "total": len(static_macs),
+            "macs": sorted(static_macs),
+            "reservations": reservations,
+            "aligned": len(static_macs & known),
+            "static_only": len(static_only_clients),
+            "static_only_clients": static_only_clients,
+            "whitelist_only": len(whitelist_only_clients),
+            "whitelist_only_clients": whitelist_only_clients,
+            "memory_outside_static": len(memory_outside_static_clients),
+            "memory_outside_static_clients": memory_outside_static_clients,
+        }
+
     async def async_get_topology(self) -> tuple[dict[str, str], dict[str, str]]:
-        """Build a device-to-repeater map from topology diagnostics."""
         now = datetime.now(tz=UTC)
         topo_status = (
             await self._make_request(self.api.topologydiagnostics.async_get_topodiags)
         ).get("status", {})
         if not isinstance(topo_status, dict):
             return self._topology_cache
-
         last_update = topo_status.get("LastUpdate")
         if (
             isinstance(last_update, str)
@@ -235,20 +631,14 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             and not isinstance(last_update, str)
         ):
             return self._topology_cache
-
         data = (
             await self._make_request(
                 self.api.topologydiagnostics.async_set_topodiags_build,
-                {
-                    "Timeout": TOPOLOGY_BUILD_TIMEOUT,
-                    "LLTDIcon": False,
-                    "SendXmlFile": False,
-                },
+                {"Timeout": TOPOLOGY_BUILD_TIMEOUT, "LLTDIcon": False, "SendXmlFile": False},
             )
         ).get("status", [])
         if not data or not isinstance(data, list) or not isinstance(data[0], dict):
             return self._topology_cache
-
         topology_via_device: dict[str, str] = {}
         topology_repeaters: dict[str, str] = {}
 
@@ -259,13 +649,11 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         def _walk(node: dict[str, Any], repeater_key: str | None = None) -> None:
             key = node.get("Key")
             current_repeater = repeater_key
-
             if isinstance(key, str) and _is_repeater(node):
                 current_repeater = key
                 topology_repeaters[key] = node.get("Name", key)
             elif repeater_key and isinstance(key, str) and node.get("PhysAddress"):
                 topology_via_device[key] = repeater_key
-
             for child in node.get("Children", []) or []:
                 if isinstance(child, dict):
                     _walk(child, current_repeater)
@@ -279,7 +667,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return self._topology_cache
 
     def get_parent_device_identifier(self, device_key: str | None) -> tuple[str, str]:
-        """Return the parent device identifier for a tracked device."""
         unique_id = self.unique_id or DOMAIN
         data = self.data or {}
         if isinstance(device_key, str):
@@ -289,7 +676,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return (DOMAIN, unique_id)
 
     def get_repeater_name(self, device_key: str | None) -> str | None:
-        """Return the repeater name for a tracked device, if any."""
         data = self.data or {}
         if not isinstance(device_key, str):
             return None
@@ -298,10 +684,7 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             return None
         return data.get("topology_repeaters", {}).get(parent_key)
 
-    async def async_get_callers(
-        self,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Get caller missed."""
+    async def async_get_callers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         callers = []
         cmisseds = []
         calls = (
@@ -328,11 +711,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             callers.append(caller)
             if call.get("callType") == "missed":
                 cmisseds.append(caller)
-
         return callers, cmisseds
 
     async def async_get_dsl_status(self) -> dict[str, Any]:
-        """Get dsl status."""
         parameters = {"mibs": "dsl", "flag": "", "traverse": "down"}
         dsl0 = (
             await self._make_request(self.api.nemo.async_get_MIBs, "data", parameters)
@@ -340,7 +721,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return find_item(dsl0, "dsl.dsl0", {})
 
     async def async_get_fiber_status(self):
-        """Get fiber status."""
         if self.model in [4, 3]:
             return {}
         if self.model == 5656:
@@ -354,7 +734,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "Voltage": float(optical.get("Vcc", 0)),
                 "Bias": float(optical.get("BiasCurrent", 0)),
             }
-
         parameters = {"mibs": "gpon"}
         veip0 = (
             await self._make_request(self.api.nemo.async_get_MIBs, "veip0", parameters)
@@ -362,20 +741,17 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return find_item(veip0, "gpon.veip0", {})
 
     async def async_get_lan(self, lan_devices):
-        """Get lan status."""
         self_devices = (
             await self._make_request(
                 self.api.devices.async_get_devices,
                 {"expression": {"wifi": "vap && lan", "eth": "eth && lan"}},
             )
         ).get("status", {})
-
         wlanvap_data = (
             await self._make_request(
                 self.api.nemo.async_get_MIBs, "lan", {"mibs": "wlanvap"}
             )
         ).get("status", {})
-
         devices = []
         for mode, items in self_devices.items():
             for item in items:
@@ -413,13 +789,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return devices
 
     async def async_get_wifi_stats(self) -> bool:
-        """Get wifi stats."""
-        return (await self._make_request(self.api.nmc.async_get_wifi_stats)).get(
-            "data", {}
-        )
+        return (await self._make_request(self.api.nmc.async_get_wifi_stats)).get("data", {})
 
     async def async_get_fiber_stats(self) -> bool:
-        """Get fiber stats."""
         if self.model == 4:
             intf = "eth0"
         elif self.model == 3:
@@ -433,36 +805,24 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         ).get("status", {})
 
     async def async_get_wan_status(self) -> dict[str, Any]:
-        """Get status."""
-        return (await self._make_request(self.api.nmc.async_get_wan_status)).get(
-            "data", {}
-        )
+        return (await self._make_request(self.api.nmc.async_get_wan_status)).get("data", {})
 
     async def async_get_nmc(self) -> dict[str, Any]:
-        """Get dsl status."""
         return (await self._make_request(self.api.nmc.async_get)).get("status", {})
 
     async def async_is_wifi(self) -> bool:
-        """Get wireless status."""
         wifi = (await self._make_request(self.api.nmc.async_get_wifi)).get("status", {})
         return wifi.get("Enable") is True
 
     async def async_is_guest_wifi(self) -> bool:
-        """Get Guest Wifi status."""
-        guest_wifi = (await self._make_request(self.api.nmc.async_get_guest_wifi)).get(
-            "status", {}
-        )
+        guest_wifi = (await self._make_request(self.api.nmc.async_get_guest_wifi)).get("status", {})
         return guest_wifi.get("Enable") is True
 
     async def async_get_ddns(self) -> list[Any]:
-        """Get DDNS status."""
-        ddns = (await self._make_request(self.api.dyndns.async_get_hosts)).get(
-            "status", {}
-        )
+        ddns = (await self._make_request(self.api.dyndns.async_get_hosts)).get("status", {})
         return ddns if isinstance(ddns, list) else []
 
     async def async_get_device_schedule(self, device_key):
-        """Get device schedule."""
         parameters = {"type": "ToD", "ID": device_key}
         data = (
             await self._make_request(self.api.schedule.async_get_schedule, parameters)
@@ -470,14 +830,10 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return data.get("scheduleInfo", {})
 
     async def async_is_remote_access(self) -> bool:
-        """Get Remote access status."""
-        ra = (await self._make_request(self.api.remoteaccess.async_get)).get(
-            "status", {}
-        )
+        ra = (await self._make_request(self.api.remoteaccess.async_get)).get("status", {})
         return ra.get("Enable", False) is True
 
     async def async_detect_new_dvices(self, devices) -> None:
-        """New devices detected."""
         if self.data and self.data.get("devices"):
             for key in devices:
                 if key not in self.data.get("devices", {}):
@@ -487,7 +843,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                     break
 
     async def async_get_port_forwarding(self) -> list[dict[str, Any]]:
-        """Get port forwarding."""
         port_forwarding = (
             await self._make_request(self.api.firewall.async_get_port_forwarding)
         ).get("status", {})
@@ -503,22 +858,14 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                     "Port": port.get("InternalPort"),
                 }
             )
-
         return ports
 
-    async def async_get_dhcp_leases(
-        self, domain: str = "default"
-    ) -> list[dict[str, Any]]:
-        """Get dhcp leases."""
+    async def async_get_dhcp_leases(self, domain: str = "default") -> list[dict[str, Any]]:
         if self.model == 5656:
             return []
-
-        data = (await self._make_request(self.api.dhcp.async_get_dhcp_pool)).get(
-            "status", {}
-        )
+        data = (await self._make_request(self.api.dhcp.async_get_dhcp_pool)).get("status", {})
         if data.get(domain, {}).get("Enable", False) is False:
             return []
-
         data = (
             await self._make_request(self.api.dhcp.async_get_dhcp_leases, None, domain)
         ).get("status", {})
@@ -535,46 +882,30 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         ]
 
     async def async_get_results(self) -> dict[str, Any]:
-        """Get interfaces."""
         results = {}
-
-        data = (await self._make_request(self.api.homelan.async_get_interface)).get(
-            "status", {}
-        )
-
+        data = (await self._make_request(self.api.homelan.async_get_interface)).get("status", {})
         interfaces = {
             item["FriendlyName"]: item
             for item in data.values()
             if "Name" in item and "FriendlyName" in item and "vlan" not in item["Name"]
         }
-
         data = (
             await self._make_request(
                 self.api.homelan.async_get_results,
                 {"InterfaceName": list(interfaces.keys()), "NumberOfReadings": 1},
             )
         ).get("status", {})
-
         for key, item in interfaces.items():
             traffic = data.get(key, {}).get("Traffic", [])
             stats = traffic[0] if traffic else {}
-
-            # Rx_Counter and Tx_Counter are byte counters collected over
-            # a 30-second window.
-            # Convert them to Mbit/s to match the sensor unit declaration.
             bytes_to_mbit_per_second = 8 / 30 / 1000000
-
             results.update(
                 {
                     item["Name"]: {
                         "friendly_name": key,
                         "alias": item.get("alias"),
-                        "rate_rx": round(
-                            stats.get("Rx_Counter", 0) * bytes_to_mbit_per_second, 2
-                        ),
-                        "rate_tx": round(
-                            stats.get("Tx_Counter", 0) * bytes_to_mbit_per_second, 2
-                        ),
+                        "rate_rx": round(stats.get("Rx_Counter", 0) * bytes_to_mbit_per_second, 2),
+                        "rate_tx": round(stats.get("Tx_Counter", 0) * bytes_to_mbit_per_second, 2),
                     }
                 }
             )
@@ -583,7 +914,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
     async def _make_request(
         self, func: Callable[..., Any], *args: Any
     ) -> dict[str, Any]:
-        """Execute request."""
         try:
             return await func(*args)
         except AiosysbusException as error:
@@ -592,10 +922,10 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
 
     @property
     def signal_device_new(self) -> str:
-        """Event specific per Livebox entry to signal new device."""
         return f"{DOMAIN}-{self.unique_id}-device-new"
 
     @property
     def signal_wan_access_new(self) -> str:
-        """Event specific per Livebox entry to signal new device."""
         return f"{DOMAIN}-{self.unique_id}-wan-accessnew"
+
+# HA-LOGS LIVEBOX L2.17B — autonomous Internet control metadata enabled.

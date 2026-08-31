@@ -21,22 +21,28 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNA
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_SERIAL, SsdpServiceInfo
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 
 from .const import (
+    CONF_DEVICE_TRACKER_CREATION,
     CONF_DISPLAY_DEVICES,
+    CONF_KNOWN_CLIENTS,
     CONF_LAN_TRACKING,
     CONF_TRACKING_TIMEOUT,
     CONF_USE_TLS,
     CONF_VERIFY_TLS,
+    CONF_WAN_ACCESS_SWITCH_CREATION,
     CONF_WIFI_TRACKING,
+    DEFAULT_DEVICE_TRACKER_CREATION,
     DEFAULT_DISPLAY_DEVICES,
     DEFAULT_HOST,
     DEFAULT_LAN_TRACKING,
     DEFAULT_PORT,
     DEFAULT_TRACKING_TIMEOUT,
     DEFAULT_USERNAME,
+    DEFAULT_WAN_ACCESS_SWITCH_CREATION,
     DEFAULT_WIFI_TRACKING,
+    ENTITY_CREATION_MODES,
     DOMAIN,
 )
 
@@ -147,7 +153,10 @@ class LiveboxFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self, discovery_info: SsdpServiceInfo
     ) -> ConfigFlowResult:
         """Handle a discovered device."""
-        unique_id = discovery_info.upnp[ATTR_UPNP_SERIAL]
+        # HA-LOGS LIVEBOX L1: use UPnP payload key directly.
+        unique_id = discovery_info.upnp.get("serialNumber")
+        if not unique_id:
+            return self.async_abort(reason="cannot_connect")
         await self.async_set_unique_id(unique_id)
         self._abort_if_unique_id_configured()
         return await self.async_step_user()
@@ -187,7 +196,11 @@ class LiveboxOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         if user_input:
-            return self.async_create_entry(title="", data=user_input)
+            # HA-LOGS LIVEBOX L2.17A — preserve internal options such as managed_clients when
+            # the visible Options Flow is saved. The form updates only its own keys.
+            merged_options = dict(self.config_entry.options)
+            merged_options.update(user_input)
+            return self.async_create_entry(title="", data=merged_options)
 
         return self.async_show_form(
             step_id="init",
@@ -206,6 +219,10 @@ class LiveboxOptionsFlowHandler(config_entries.OptionsFlow):
                         vol.Required(
                             CONF_DISPLAY_DEVICES, default=DEFAULT_DISPLAY_DEVICES
                         ): vol.In(["All", "Active only"]),
+                        # HA-LOGS LIVEBOX L1: defaults preserve historical behavior.
+                        vol.Required(CONF_DEVICE_TRACKER_CREATION, default=DEFAULT_DEVICE_TRACKER_CREATION): vol.In(ENTITY_CREATION_MODES),
+                        vol.Required(CONF_WAN_ACCESS_SWITCH_CREATION, default=DEFAULT_WAN_ACCESS_SWITCH_CREATION): vol.In(ENTITY_CREATION_MODES),
+                        vol.Optional(CONF_KNOWN_CLIENTS, default=""): str,
                     },
                 ),
                 self.config_entry.options,

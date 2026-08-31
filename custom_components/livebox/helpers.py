@@ -1,6 +1,99 @@
 """Helpers functions."""
 
+import re
 from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from .const import DOMAIN
+
+
+# HA-LOGS L2.17C: router/integration-generated defaults are not durable identity.
+# Explicit HA registry names remain authoritative, but a current useful Livebox
+# webui name must beat an old integration default when a restored shell is reclaimed.
+_GENERIC_CLIENT_NAME = re.compile(
+    r"^(?:device(?:[-_ ]?[0-9a-z]+)?|pc[-_ ]?[0-9a-f]+|iphone[-_ ]?\d+)$",
+    re.IGNORECASE,
+)
+_MAC_CLIENT_NAME = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$", re.IGNORECASE)
+_INVALID_CLIENT_NAMES = {
+    "",
+    "unknown",
+    "none",
+    "n/a",
+    "no name",
+    "device",
+    "équipement",
+    "equipement",
+}
+
+
+def _clean_client_name(value: Any) -> str | None:
+    """Normalize a router/registry client name."""
+    if value is None:
+        return None
+    value = str(value).strip()
+    return value or None
+
+
+def _is_meaningful_client_name(value: Any) -> bool:
+    """Return whether a name is safe to keep as a durable client identity."""
+    name = _clean_client_name(value)
+    if not name or name.casefold() in _INVALID_CLIENT_NAMES:
+        return False
+    if _MAC_CLIENT_NAME.fullmatch(name):
+        return False
+    return _GENERIC_CLIENT_NAME.fullmatch(name) is None
+
+
+def get_stable_client_name(
+    hass: HomeAssistant, mac: str, livebox_name: Any = None
+) -> str:
+    """Resolve HA-authoritative client identity with a safe initializer.
+
+    Priority for L2.17C:
+    1. explicit entity user name;
+    2. explicit device user name;
+    3. current meaningful Livebox webui/aggregate name;
+    4. meaningful old integration registry names;
+    5. MAC address.
+
+    This deliberately lets a current useful Livebox name replace stale defaults such
+    as Device-123, PC-72 or iPhone-7 when no explicit HA rename exists, while never
+    overwriting a real HA user rename.
+    """
+    mac = str(mac or "").strip().upper()
+    entity_registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+
+    entity_entry = None
+    entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
+    if entity_id:
+        entity_entry = entity_registry.async_get(entity_id)
+
+    device_entry = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+
+    # Explicit Home Assistant user choices are absolute authority.
+    if entity_entry and _clean_client_name(entity_entry.name):
+        return _clean_client_name(entity_entry.name)  # type: ignore[return-value]
+    if device_entry and _clean_client_name(device_entry.name_by_user):
+        return _clean_client_name(device_entry.name_by_user)  # type: ignore[return-value]
+
+    # A restored integration shell is not a user choice. Initialize/reclaim it
+    # from what the Livebox currently calls the client whenever that is useful.
+    if _is_meaningful_client_name(livebox_name):
+        return _clean_client_name(livebox_name)  # type: ignore[return-value]
+
+    durable_candidates = [
+        device_entry.name if device_entry else None,
+        entity_entry.original_name if entity_entry else None,
+    ]
+    for candidate in durable_candidates:
+        if _is_meaningful_client_name(candidate):
+            return _clean_client_name(candidate)  # type: ignore[return-value]
+
+    return mac
 
 
 def find_item(data: dict[str, Any], key_chain: str, default: Any = None) -> Any:

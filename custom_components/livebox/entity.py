@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from homeassistant.const import MATCH_ALL
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -15,6 +16,12 @@ class LiveboxEntity(CoordinatorEntity[LiveboxDataUpdateCoordinator]):
 
     entity_description: EntityDescription
     _attr_has_entity_name = True
+
+    # Upstream 2.5.6 Recorder fix, deliberately merged into the HA-LOGS fork:
+    # keep integration attributes available live for dashboards, templates and
+    # automations, but do not persist the large/high-churn payloads in Recorder.
+    # Core attributes (state/device class/unit/friendly name) remain recordable.
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     def __init__(
         self, coordinator: LiveboxDataUpdateCoordinator, description: EntityDescription
