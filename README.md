@@ -63,3 +63,13 @@ La branche HA-LOGS exécute également :
 - Hassfest ;
 - compilation statique Python et validation des métadonnées ;
 - suite de tests upstream.
+
+
+### Validation de la cible Home Assistant 2026.9.1
+
+L’environnement de test est maintenant verrouillé sur Home Assistant 2026.9.1 et
+son harness associé. La validation locale a exécuté 84 tests : **77 réussis et
+7 échecs** ; la couverture de **56,78 %** reste sous le seuil existant de 85 %.
+La compatibilité cible n’est donc pas validée. Le détail et les étapes de
+livraison figurent dans [la preuve de validation](docs/validation-ha-2026.9.1.md).
+Aucun fichier runtime de l’intégration n’est modifié par cette préparation.
