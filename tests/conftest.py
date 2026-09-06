@@ -204,6 +204,9 @@ def mock_router(request) -> Iterator[MagicMock]:
         instance.dhcp.async_get_dhcp6_status = AsyncMock(
             return_value=api["Dhcp.async_get_dhcp6_status"]
         )
+        instance.dhcp.async_get_dhcp_staticleases = AsyncMock(
+            return_value=api.get("Dhcp.async_get_dhcp_staticleases", {})
+        )
 
         def _mock_dhcp_leases(*args, **kwargs):
             """Return different values based on the first arg."""

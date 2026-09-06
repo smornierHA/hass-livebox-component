@@ -12,10 +12,11 @@ packages = []
 
 [dependency-groups]
 dev = [
-  "aiosysbus",
+  "aiosysbus==1.2.4",
   "async-upnp-client",
+  "homeassistant==2026.9.1",
   "prek",
-  "pytest-homeassistant-custom-component",
+  "pytest-homeassistant-custom-component==0.13.364",
   "pytest-asyncio",
   "python-typing-update",
 ]
@@ -38,4 +39,3 @@ line-length = 88
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
-
