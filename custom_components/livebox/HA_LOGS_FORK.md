@@ -41,7 +41,7 @@ expire l'ancienne session selon son propre délai.
 ## Validation du candidat
 
 La suite verrouillée sur Home Assistant 2026.9.1 et `aiosysbus` 1.2.7 passe ses
-97 tests. La couverture globale est de 61,18 %, sous le seuil CI de 85 %.
+97 tests. La couverture globale est de 61,19 %, sous le seuil CI de 85 %.
 Sous Home Assistant 2026.11.3, le test de compatibilité charge les modules du
 fork et vérifie le service des appels manqués avec des entrées simulées.
 La recette sur la Livebox réelle reste à effectuer avant publication stable.

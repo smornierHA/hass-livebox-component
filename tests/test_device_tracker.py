@@ -57,7 +57,9 @@ async def test_device_tracker(
 
     # Disable device PC-408
     device = next(
-        device for device in AIOSysbus.__devices["status"] if device["Key"] == PC_408_MAC
+        device
+        for device in AIOSysbus.__devices["status"]
+        if device["Key"] == PC_408_MAC
     )
     device["Active"] = False
     device["IPAddress"] = None
@@ -113,7 +115,9 @@ async def test_device_tracker_new_device(
     assert state is not None
 
 
-async def test_device_tracker_adds_repeaters_before_clients(hass: HomeAssistant) -> None:
+async def test_device_tracker_adds_repeaters_before_clients(
+    hass: HomeAssistant,
+) -> None:
     """Create repeater entities before their children and set via_device."""
 
     def _get_parent_device_identifier(device_key: str | None) -> tuple[str, str]:

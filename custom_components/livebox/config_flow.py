@@ -160,7 +160,9 @@ class LiveboxFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if infos and (sn := infos["status"].get("SerialNumber")) is not None:
                 await self.async_set_unique_id(sn)
                 self._abort_if_unique_id_configured()
-                product_class = infos["status"].get("ProductClass") or DOMAIN.capitalize()
+                product_class = (
+                    infos["status"].get("ProductClass") or DOMAIN.capitalize()
+                )
                 return self.async_create_entry(
                     title=f"{product_class} ({sn})",
                     data=user_input,
@@ -218,7 +220,9 @@ class LiveboxFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input:
-            infos, errors = await self._async_validate_input({**entry.data, **user_input})
+            infos, errors = await self._async_validate_input(
+                {**entry.data, **user_input}
+            )
             if infos and (serial := infos["status"].get("SerialNumber")) is not None:
                 await self.async_set_unique_id(serial)
                 self._abort_if_unique_id_mismatch()

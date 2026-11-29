@@ -229,19 +229,26 @@ async def test_reauth_keeps_router_address_and_options(
         entry.add_update_listener(update_listener)
 
     with (
-        patch("custom_components.livebox.config_flow.AIOSysbus", return_value=AIOSysbus),
+        patch(
+            "custom_components.livebox.config_flow.AIOSysbus", return_value=AIOSysbus
+        ),
         patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload,
     ):
         form = await hass.config_entries.flow.async_init(
             DOMAIN,
-            context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+            context={
+                "source": config_entries.SOURCE_REAUTH,
+                "entry_id": entry.entry_id,
+            },
             data=entry.data,
         )
         assert form["type"] == FlowResultType.FORM
         assert form["step_id"] == "reauth_confirm"
 
         credentials = {"username": "admin", "password": "replacement"}
-        result = await hass.config_entries.flow.async_configure(form["flow_id"], credentials)
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], credentials
+        )
         await hass.async_block_till_done()
 
     assert result["type"] == FlowResultType.ABORT

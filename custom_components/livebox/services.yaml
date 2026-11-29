@@ -6,7 +6,8 @@ remove_call_missed:
   fields:
     call_id:
       name: Call ID
-      description: ID from the missed calls sensor. Leave empty to remove all missed calls.
+      description: >-
+        ID from the missed calls sensor. Leave empty to remove all missed calls.
       example: "666"
       selector:
         text:

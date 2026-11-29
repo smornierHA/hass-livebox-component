@@ -89,7 +89,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if entry_id is None or entry.entry_id == entry_id
         ]
         if entry_id is not None and not entries:
-            raise ServiceValidationError(f"Livebox config entry {entry_id} is not loaded")
+            raise ServiceValidationError(
+                f"Livebox config entry {entry_id} is not loaded"
+            )
 
         call_id = call.data.get(ATTR_CALL_ID, call.data.get(CALLID))
         for entry in entries:

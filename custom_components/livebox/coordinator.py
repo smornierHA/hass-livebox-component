@@ -160,7 +160,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             # HA-LOGS LIVEBOX L1: classify from Livebox semantics, not ETH0 alone.
             dhcp_pools = await self._async_get_dhcp_pools()
             dhcp_leases = await self.async_get_dhcp_leases(pools=dhcp_pools)
-            guest_dhcp_leases = await self.async_get_dhcp_leases("guest", pools=dhcp_pools)
+            guest_dhcp_leases = await self.async_get_dhcp_leases(
+                "guest", pools=dhcp_pools
+            )
             guest_macs = {
                 self.normalize_mac(lease.get("Mac Address"))
                 for lease in guest_dhcp_leases
@@ -213,7 +215,8 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "guest_dhcp_leases": guest_dhcp_leases,
                 "stats": await self.async_get_results(),
             }
-            if self.data is not None and devices.keys() - self.data.get("devices", {}).keys():
+            previous_devices = self.data.get("devices", {}) if self.data else {}
+            if self.data is not None and devices.keys() - previous_devices.keys():
                 # Dispatch after the coordinator has published the complete snapshot.
                 self.hass.loop.call_soon(self._async_notify_new_devices)
             return data
@@ -222,7 +225,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "Livebox rejected the configured credentials"
             ) from error
         except AiosysbusException as error:
-            if type(error) is HttpRequestFailed or isinstance(error, TimeoutExceededError):
+            if type(error) is HttpRequestFailed or isinstance(
+                error, TimeoutExceededError
+            ):
                 # aiosysbus opens a new context on the next request.
                 self.api._auth._clear_session()
             _LOGGER.error("Error while fetch data information: %s", error)
@@ -958,8 +963,12 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                     item["Name"]: {
                         "friendly_name": key,
                         "alias": item.get("alias"),
-                        "rate_rx": round(stats.get("Rx_Counter", 0) * bits_to_mbit_per_second, 2),
-                        "rate_tx": round(stats.get("Tx_Counter", 0) * bits_to_mbit_per_second, 2),
+                        "rate_rx": round(
+                            stats.get("Rx_Counter", 0) * bits_to_mbit_per_second, 2
+                        ),
+                        "rate_tx": round(
+                            stats.get("Tx_Counter", 0) * bits_to_mbit_per_second, 2
+                        ),
                     }
                 }
             )
@@ -970,8 +979,14 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
     ) -> dict[str, Any]:
         try:
             return await func(*args)
-        except (RetrieveFailed, InsufficientPermissionsError, UnexpectedResponse) as error:
-            _LOGGER.debug("Optional Livebox request %s failed: %s", func.__name__, error)
+        except (
+            RetrieveFailed,
+            InsufficientPermissionsError,
+            UnexpectedResponse,
+        ) as error:
+            _LOGGER.debug(
+                "Optional Livebox request %s failed: %s", func.__name__, error
+            )
         except (AuthenticationFailed, HttpRequestFailed, TimeoutExceededError):
             raise
         except AiosysbusException as error:

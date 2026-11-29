@@ -159,7 +159,9 @@ async def test_switch_wan_access_reports_inventory_block(
 ):
     """Reflect a WAN block from current router inventory without polling schedules."""
     device = next(
-        device for device in AIOSysbus.__devices["status"] if device["Key"] == PC_408_MAC
+        device
+        for device in AIOSysbus.__devices["status"]
+        if device["Key"] == PC_408_MAC
     )
     device["WANAccess"] = {"BlockedReasons": "TimeOfDay"}
     AIOSysbus.schedule.async_get_schedule.side_effect = None
