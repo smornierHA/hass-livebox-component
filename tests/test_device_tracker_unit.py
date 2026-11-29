@@ -49,6 +49,8 @@ async def test_device_tracker_updates_via_device_on_coordinator_refresh() -> Non
             name="Device-Repeater-5g-1",
         ),
         coordinator.data["devices"]["DD:DD:DD:DD:DD:01"],
+        "Device-Repeater-5g-1",
+        "DD:DD:DD:DD:DD:01",
     )
     entity.hass = coordinator.hass
     entity.device_entry = cast(Any, SimpleNamespace(id="device-1"))

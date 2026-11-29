@@ -8,18 +8,26 @@ on:
     branches: [livebox-l2.17c]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: livebox-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   static:
     name: Static snapshot checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
-          python-version: "3.14"
+          python-version: "3.14.6"
 
       - name: Validate Python and metadata
         shell: bash
@@ -34,7 +42,6 @@ jobs:
           manifest = json.loads((integration / "manifest.json").read_text(encoding="utf-8"))
           metadata = json.loads((integration / "ha_logs_fork.json").read_text(encoding="utf-8"))
           assert manifest["domain"] == "livebox"
-          assert manifest["version"] == "2.5.7"
           assert metadata["release_version"] == manifest["version"]
           assert metadata["release_branch"] == "livebox-l2.17c"
           for path in [integration / "strings.json", *sorted((integration / "translations").glob("*.json"))]:
@@ -46,12 +53,13 @@ jobs:
   hacs:
     name: HACS validation
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Run HACS validation
-        uses: hacs/action@main
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main verified 2026-09-06
         with:
           category: integration
           ignore: "topics issues"
@@ -59,32 +67,51 @@ jobs:
   hassfest:
     name: Hassfest validation
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Run hassfest
-        uses: home-assistant/actions/hassfest@master
+        uses: home-assistant/actions/hassfest@a7c616ce81ccda50150bf1595786c71b1883fabb # master verified 2026-09-06
 
   pytest:
     name: Upstream regression tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
-          python-version: "3.14"
+          python-version: "3.14.6"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
+          version: "0.11.33"
           enable-cache: true
 
-      - name: Sync development environment
-        run: uv sync --group dev
+      - name: Sync development environment from committed lock
+        run: uv sync --locked --group dev
+
+      - name: Verify the target test environment
+        run: |
+          uv run --locked python - <<'PY'
+          from importlib.metadata import version
+          expected = {
+              "homeassistant": "2026.9.1",
+              "pytest-homeassistant-custom-component": "0.13.364",
+              "aiosysbus": "1.2.7",
+          }
+          for package, wanted in expected.items():
+              actual = version(package)
+              print(f"{package}={actual}")
+              assert actual == wanted, (package, actual, wanted)
+          PY
+          git rev-parse HEAD
 
       - name: Run pytest
-        run: uv run pytest -ra
+        run: uv run --locked pytest -ra

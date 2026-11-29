@@ -11,6 +11,38 @@
           "use_tls": "Use TLS",
           "verify_tls": "Verify TLS"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure your Livebox",
+        "description": "Update the connection settings of your Orange Livebox.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "port": "Port",
+          "use_tls": "Use TLS",
+          "verify_tls": "Verify TLS certificate"
+        },
+        "data_description": {
+          "host": "IP address or hostname of the Livebox, usually 192.168.1.1.",
+          "username": "Administrator account of the Livebox, usually admin.",
+          "password": "Administrator password, printed on the Livebox label by default.",
+          "port": "Port of the Livebox web interface (80 over HTTP, 443 over HTTPS).",
+          "use_tls": "Connect to the Livebox over HTTPS.",
+          "verify_tls": "Check the certificate presented by the Livebox. Disable it for a self-signed certificate."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Authenticate again",
+        "description": "The Livebox {name} rejected the credentials. Enter the current administrator password.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "Administrator account of the Livebox, usually admin.",
+          "password": "Administrator password, printed on the Livebox label by default."
+        }
       }
     },
     "error": {
@@ -18,6 +50,12 @@
       "insufficient_permission": "[%key:components::livebox::config::error::insufficient_permission%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+    },
+    "abort": {
+      "already_configured": "This Livebox is already configured.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "unique_id_mismatch": "The new settings point to a different Livebox.",
+      "reauth_successful": "Reauthentication was successful."
     }
   },
   "options": {

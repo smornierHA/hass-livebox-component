@@ -9,12 +9,12 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/smornierHA/hass-livebox-component/issues",
   "loggers": ["aiosysbus"],
-  "requirements": ["aiosysbus==1.2.4"],
+  "requirements": ["aiosysbus==1.2.7"],
   "ssdp": [
     {
       "st": "urn:schemas-upnp-org:device:InternetGatewayDevice:2",
       "friendlyName": "Orange Livebox"
     }
   ],
-  "version": "2.5.7"
+  "version": "2.5.8"
 }

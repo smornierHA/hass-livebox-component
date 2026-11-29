@@ -4,13 +4,47 @@
 
 - **Fork local :** HA-LOGS Livebox L2.17C
 - **Base upstream intégrée :** `cyr-ius/hass-livebox-component` **2.5.6**
-- **Révision locale :** `L2.17C-r1`
-- **Version HACS du fork :** `2.5.7`
+- **Révision candidate :** `L2.17C-r2`
+- **Version candidate du fork :** `2.5.8`
+- **Dernière version upstream analysée :** `3.0.2` (`1bc01f39eb6429587e487e16333defdc0471ca77`)
 - **Dépôt publié :** `smornierHA/hass-livebox-component`
 - **Branche maintenue :** `livebox-l2.17c`
 - **Correctif upstream 2.5.6 fusionné :** Recorder / attributs non enregistrés (`ca5c291`)
 - **Outillage de test :** `pyproject.toml` et `uv.lock` repris du commit upstream `ff5e445` pour Python 3.14, sans fusion de code runtime.
 - **Politique :** une mise à jour HACS directe depuis le dépôt upstream est interdite, car elle écraserait les adaptations HA-LOGS.
+
+## Correctifs repris de la version amont 3.0.2
+
+- `aiosysbus` 1.2.7, renouvellement de session après une coupure, réauthentification
+  après un changement de mot de passe et libération des sessions lors de l'arrêt,
+  du déchargement et des vérifications de connexion.
+- Rafraîchissement périodique de la topologie des répéteurs et consultation unique
+  des réglages DHCP pour les baux dynamiques Home et Guest à chaque cycle.
+- État des compteurs de trafic isolé par entité, valeurs optiques indisponibles
+  correctement signalées et tension convertie pour le GPON. Les débits d'interface
+  utilisent les bits renvoyés par la Livebox, ce qui supprime un facteur 8 erroné.
+- Calendrier des appels, anonymisation des diagnostics et ciblage du service
+  `remove_call_missed`. Le service accepte aussi bien `call_id` que l'ancien
+  champ `callId`.
+
+Le fork conserve son domaine et ses identités d'entités. La nouvelle option WAN
+de l'amont repose sur un fonctionnement différent du fork : suppression des
+interrupteurs du registre lorsqu'elle est désactivée et interrogation du
+planificateur par client lorsqu'elle est active. Le fork conserve ses options
+actuelles, son catalogue à trois sources et les lectures WAN à la demande.
+Les débits d'interface restent en Mbit/s avec les mêmes identifiants. Le correctif
+s'applique aux nouvelles mesures sans réécrire l'historique.
+
+Les jetons de session restent en mémoire. Après un arrêt brutal, le routeur
+expire l'ancienne session selon son propre délai.
+
+## Validation du candidat
+
+La suite verrouillée sur Home Assistant 2026.9.1 et `aiosysbus` 1.2.7 passe ses
+97 tests. La couverture globale est de 61,19 %, sous le seuil CI de 85 %.
+Sous Home Assistant 2026.11.3, le test de compatibilité charge les modules du
+fork et vérifie le service des appels manqués avec des entrées simulées.
+La recette sur la Livebox réelle reste à effectuer avant publication stable.
 
 ## Responsabilités locales principales
 
@@ -52,5 +86,5 @@
 - Le dépôt publié est `smornierHA/hass-livebox-component`.
 - `master` reste le miroir de l’upstream et ne doit pas recevoir les adaptations HA-LOGS.
 - `livebox-l2.17c` porte la branche locale maintenue.
-- La release HACS stable du présent état est `2.5.7` (`L2.17C-r1`).
+- La release installable stable reste `2.5.7` (`L2.17C-r1`) pendant la validation de `2.5.8`.
 - Toute évolution upstream doit être comparée à la base connue avant fusion sélective dans la branche locale.
