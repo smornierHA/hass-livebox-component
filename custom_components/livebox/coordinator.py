@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, cast
 
 from aiosysbus import AIOSysbus
-from aiosysbus.exceptions import AiosysbusException
+from aiosysbus.exceptions import (
+    AiosysbusException,
+    AuthenticationFailed,
+    HttpRequestFailed,
+    InsufficientPermissionsError,
+    RetrieveFailed,
+    TimeoutExceededError,
+    UnexpectedResponse,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -40,6 +50,7 @@ from .helpers import find_item
 
 _LOGGER = logging.getLogger(__name__)
 SCAN_INTERVAL = timedelta(minutes=1)
+LOGOUT_TIMEOUT = 10
 TOPOLOGY_SCAN_INTERVAL = timedelta(minutes=15)
 TOPOLOGY_BUILD_TIMEOUT = 30
 
@@ -53,7 +64,13 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         config_entry: ConfigEntry,
     ) -> None:
         """Class to manage fetching data API."""
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=SCAN_INTERVAL)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=DOMAIN,
+            update_interval=SCAN_INTERVAL,
+        )
         self.config_entry: Any = config_entry
         self.api: Any
 
@@ -61,19 +78,32 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         self.model: int | float | None = None
         self._topology_cache: tuple[dict[str, str], dict[str, str]] = ({}, {})
         self._topology_cache_at: datetime | None = None
-        self._topology_last_update: str | None = None
 
     async def _async_setup(self) -> None:
         """Coordinator setup."""
+        self._http_session = async_create_clientsession(self.hass, auto_cleanup=False)
         self.api = AIOSysbus(
             username=self.config_entry.data[CONF_USERNAME],
             password=self.config_entry.data[CONF_PASSWORD],
-            session=async_create_clientsession(self.hass),
+            session=self._http_session,
             host=self.config_entry.data[CONF_HOST],
             port=self.config_entry.data[CONF_PORT],
             use_tls=self.config_entry.data.get(CONF_USE_TLS, False),
             verify_tls=self.config_entry.data.get(CONF_VERIFY_TLS, True),
         )
+
+    async def async_logout(self) -> None:
+        """Release the router session and detach this entry's HTTP session."""
+        if not hasattr(self, "_http_session") or self._http_session.closed:
+            return
+        try:
+            if hasattr(self, "api"):
+                async with asyncio.timeout(LOGOUT_TIMEOUT):
+                    await self.api.async_logout()
+        except (AiosysbusException, TimeoutError) as error:
+            _LOGGER.debug("Failed to release the Livebox session: %s", error)
+        finally:
+            self._http_session.detach()
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data."""
@@ -105,6 +135,8 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                     self.model = 5656  # Sagemcom f@st 5656
                 case "Livebox Nautilus":
                     self.model = 7.2
+                case "Funbox6":
+                    self.model = 6.1
             # Optionals
             wifi_tracking = self.config_entry.options.get(
                 CONF_WIFI_TRACKING, DEFAULT_WIFI_TRACKING
@@ -126,8 +158,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             dhcp_static_leases = await self.async_get_dhcp_static_leases()
 
             # HA-LOGS LIVEBOX L1: classify from Livebox semantics, not ETH0 alone.
-            dhcp_leases = await self.async_get_dhcp_leases()
-            guest_dhcp_leases = await self.async_get_dhcp_leases("guest")
+            dhcp_pools = await self._async_get_dhcp_pools()
+            dhcp_leases = await self.async_get_dhcp_leases(pools=dhcp_pools)
+            guest_dhcp_leases = await self.async_get_dhcp_leases("guest", pools=dhcp_pools)
             guest_macs = {
                 self.normalize_mac(lease.get("Mac Address"))
                 for lease in guest_dhcp_leases
@@ -145,9 +178,7 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             )
             callers, cmissed = await self.async_get_callers()
 
-            await self.async_detect_new_dvices(devices)
-
-            return {
+            data = {
                 "cmissed": cmissed,
                 "callers": callers,
                 "devices": devices,
@@ -182,7 +213,18 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 "guest_dhcp_leases": guest_dhcp_leases,
                 "stats": await self.async_get_results(),
             }
+            if self.data is not None and devices.keys() - self.data.get("devices", {}).keys():
+                # Dispatch after the coordinator has published the complete snapshot.
+                self.hass.loop.call_soon(self._async_notify_new_devices)
+            return data
+        except AuthenticationFailed as error:
+            raise ConfigEntryAuthFailed(
+                "Livebox rejected the configured credentials"
+            ) from error
         except AiosysbusException as error:
+            if type(error) is HttpRequestFailed or isinstance(error, TimeoutExceededError):
+                # aiosysbus opens a new context on the next request.
+                self.api._auth._clear_session()
             _LOGGER.error("Error while fetch data information: %s", error)
             raise UpdateFailed(error) from error
 
@@ -612,24 +654,19 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         }
 
     async def async_get_topology(self) -> tuple[dict[str, str], dict[str, str]]:
+        """Refresh the repeater map periodically, retaining it after a failed build."""
         now = datetime.now(tz=UTC)
+        if (
+            self._topology_cache_at is not None
+            and now - self._topology_cache_at < TOPOLOGY_SCAN_INTERVAL
+        ):
+            return self._topology_cache
+        # LastUpdate only changes after a build and cannot reveal a roaming client.
+        self._topology_cache_at = now
         topo_status = (
             await self._make_request(self.api.topologydiagnostics.async_get_topodiags)
         ).get("status", {})
         if not isinstance(topo_status, dict):
-            return self._topology_cache
-        last_update = topo_status.get("LastUpdate")
-        if (
-            isinstance(last_update, str)
-            and self._topology_last_update is not None
-            and last_update == self._topology_last_update
-        ):
-            return self._topology_cache
-        if (
-            self._topology_cache_at is not None
-            and now - self._topology_cache_at < TOPOLOGY_SCAN_INTERVAL
-            and not isinstance(last_update, str)
-        ):
             return self._topology_cache
         data = (
             await self._make_request(
@@ -660,10 +697,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
 
         _walk(data[0])
         self._topology_cache = (topology_via_device, topology_repeaters)
-        self._topology_cache_at = now
-        self._topology_last_update = cast(str | None, data[0].get("LastUpdate")) or (
-            last_update if isinstance(last_update, str) else None
-        )
         return self._topology_cache
 
     def get_parent_device_identifier(self, device_key: str | None) -> tuple[str, str]:
@@ -689,8 +722,12 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         cmisseds = []
         calls = (
             await self._make_request(self.api.voiceservice.async_get_calllist)
-        ).get("status", {})
+        ).get("status")
+        if not isinstance(calls, list):
+            return callers, cmisseds
         for call in calls:
+            if not isinstance(call, dict):
+                continue
             start_time = call.get("startTime")
             if not start_time:
                 continue
@@ -726,19 +763,30 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         if self.model == 5656:
             optical = (
                 await self._make_request(self.api.sgcomci.async_get_optical)
-            ).get("status", {})
-            return {
-                "SignalTxPower": float(optical.get("PowerTx", 0)) * 1000,
-                "SignalRxPower": float(optical.get("PowerRx", 0)) * 1000,
-                "Temperature": float(optical.get("Temperature", 0)),
-                "Voltage": float(optical.get("Vcc", 0)),
-                "Bias": float(optical.get("BiasCurrent", 0)),
+            ).get("status") or {}
+            readings = {
+                "SignalTxPower": ("PowerTx", 1000),
+                "SignalRxPower": ("PowerRx", 1000),
+                "Temperature": ("Temperature", 1),
+                "Voltage": ("Vcc", 1),
+                "Bias": ("BiasCurrent", 1),
             }
+            result = {}
+            for key, (source, scale) in readings.items():
+                try:
+                    result[key] = float(optical.get(source)) * scale
+                except (TypeError, ValueError):
+                    continue
+            return result
         parameters = {"mibs": "gpon"}
         veip0 = (
             await self._make_request(self.api.nemo.async_get_MIBs, "veip0", parameters)
         ).get("status", {})
-        return find_item(veip0, "gpon.veip0", {})
+        fiber_status = dict(find_item(veip0, "gpon.veip0", {}))
+        # GPON reports 100 µV units. Convert only the GPON reading, not Sagemcom Vcc.
+        if isinstance(voltage := fiber_status.get("Voltage"), (int, float)):
+            fiber_status["Voltage"] = round(voltage / 10000, 4)
+        return fiber_status
 
     async def async_get_lan(self, lan_devices):
         self_devices = (
@@ -833,14 +881,10 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         ra = (await self._make_request(self.api.remoteaccess.async_get)).get("status", {})
         return ra.get("Enable", False) is True
 
-    async def async_detect_new_dvices(self, devices) -> None:
-        if self.data and self.data.get("devices"):
-            for key in devices:
-                if key not in self.data.get("devices", {}):
-                    self.data["devices"] = devices
-                    async_dispatcher_send(self.hass, self.signal_device_new)
-                    async_dispatcher_send(self.hass, self.signal_wan_access_new)
-                    break
+    def _async_notify_new_devices(self) -> None:
+        """Notify platforms after a new client appears in the published snapshot."""
+        async_dispatcher_send(self.hass, self.signal_device_new)
+        async_dispatcher_send(self.hass, self.signal_wan_access_new)
 
     async def async_get_port_forwarding(self) -> list[dict[str, Any]]:
         port_forwarding = (
@@ -860,11 +904,20 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             )
         return ports
 
-    async def async_get_dhcp_leases(self, domain: str = "default") -> list[dict[str, Any]]:
+    async def _async_get_dhcp_pools(self) -> dict[str, Any]:
+        """Read DHCP configuration once for both Home and Guest lease queries."""
         if self.model == 5656:
-            return []
-        data = (await self._make_request(self.api.dhcp.async_get_dhcp_pool)).get("status", {})
-        if data.get(domain, {}).get("Enable", False) is False:
+            return {}
+        return (
+            await self._make_request(self.api.dhcp.async_get_dhcp_pool)
+        ).get("status") or {}
+
+    async def async_get_dhcp_leases(
+        self, domain: str = "default", *, pools: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        if pools is None:
+            pools = await self._async_get_dhcp_pools()
+        if pools.get(domain, {}).get("Enable", False) is False:
             return []
         data = (
             await self._make_request(self.api.dhcp.async_get_dhcp_leases, None, domain)
@@ -898,14 +951,15 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         for key, item in interfaces.items():
             traffic = data.get(key, {}).get("Traffic", [])
             stats = traffic[0] if traffic else {}
-            bytes_to_mbit_per_second = 8 / 30 / 1000000
+            # HomeLan returns bit counts over a 30-second window.
+            bits_to_mbit_per_second = 1 / 30 / 1_000_000
             results.update(
                 {
                     item["Name"]: {
                         "friendly_name": key,
                         "alias": item.get("alias"),
-                        "rate_rx": round(stats.get("Rx_Counter", 0) * bytes_to_mbit_per_second, 2),
-                        "rate_tx": round(stats.get("Tx_Counter", 0) * bytes_to_mbit_per_second, 2),
+                        "rate_rx": round(stats.get("Rx_Counter", 0) * bits_to_mbit_per_second, 2),
+                        "rate_tx": round(stats.get("Tx_Counter", 0) * bits_to_mbit_per_second, 2),
                     }
                 }
             )
@@ -916,6 +970,10 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
     ) -> dict[str, Any]:
         try:
             return await func(*args)
+        except (RetrieveFailed, InsufficientPermissionsError, UnexpectedResponse) as error:
+            _LOGGER.debug("Optional Livebox request %s failed: %s", func.__name__, error)
+        except (AuthenticationFailed, HttpRequestFailed, TimeoutExceededError):
+            raise
         except AiosysbusException as error:
             _LOGGER.error("Error while execute: %s (%s)", func.__name__, error)
         return {}

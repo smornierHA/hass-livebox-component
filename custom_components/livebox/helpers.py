@@ -114,15 +114,13 @@ def find_item(data: dict[str, Any], key_chain: str, default: Any = None) -> Any:
         "default"
     """
     current: Any = data
-    if (keys := key_chain.split(".")) and isinstance(keys, list):
-        for key in keys:
-            if isinstance(current, dict):
-                current = current.get(key)
-            elif (
-                isinstance(current, list)
-                and len(current) > 0
-                and key.isdigit()
-                and int(key) < len(current)
-            ):
-                current = current[int(key)]
-    return default if current is None and default is not None else current
+    for key in key_chain.split("."):
+        if isinstance(current, dict):
+            current = current.get(key)
+        elif isinstance(current, list) and key.isdecimal() and int(key) < len(current):
+            current = current[int(key)]
+        else:
+            return default
+        if current is None:
+            return default
+    return current

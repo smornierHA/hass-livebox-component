@@ -54,9 +54,11 @@ async def test_form_success(
 
         # Assert the flow finished and created an entry
         assert result2["type"] == FlowResultType.CREATE_ENTRY
-        assert result2["title"] == "Livebox (012345678901234)"  # From INFO fixture
+        infos = AIOSysbus.deviceinfo.async_get_deviceinfo.return_value["status"]
+        assert result2["title"] == f"{infos['ProductClass']} (012345678901234)"
         assert result2["data"] == MOCK_USER_INPUT
         assert result2["result"].unique_id == "012345678901234"  # From INFO fixture
+        AIOSysbus.async_logout.assert_awaited_once()
 
 
 @pytest.mark.parametrize("AIOSysbus", ["3", "5", "7", "7.1", "7.2"], indirect=True)
@@ -182,10 +184,8 @@ async def test_reconfigure_updates_entry(
         "password": "updated_password",
     }
 
-    with (
-        patch("custom_components.livebox.config_flow.AIOSysbus") as mock_livebox,
-        patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
-    ):
+    entry.add_update_listener(update_listener := AsyncMock())
+    with patch("custom_components.livebox.config_flow.AIOSysbus") as mock_livebox:
         mock_livebox.return_value = AIOSysbus
 
         result = await hass.config_entries.flow.async_init(
@@ -208,4 +208,50 @@ async def test_reconfigure_updates_entry(
         assert result2["type"] == FlowResultType.ABORT
         assert result2["reason"] == "reconfigure_successful"
         assert entry.data == new_input
-        mock_reload.assert_called_once_with(entry.entry_id)
+        update_listener.assert_awaited_once_with(hass, entry)
+
+
+@pytest.mark.parametrize("AIOSysbus", ["7"], indirect=True)
+@pytest.mark.parametrize("has_listener", [True, False])
+async def test_reauth_keeps_router_address_and_options(
+    hass: HomeAssistant, AIOSysbus: AsyncMock, has_listener: bool
+) -> None:
+    """Replace only credentials during reauthentication."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="012345678901234",
+        data=MOCK_USER_INPUT,
+        options={"device_tracker_mode": "Active only"},
+    )
+    entry.add_to_hass(hass)
+    update_listener = AsyncMock()
+    if has_listener:
+        entry.add_update_listener(update_listener)
+
+    with (
+        patch("custom_components.livebox.config_flow.AIOSysbus", return_value=AIOSysbus),
+        patch.object(hass.config_entries, "async_schedule_reload") as schedule_reload,
+    ):
+        form = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+            data=entry.data,
+        )
+        assert form["type"] == FlowResultType.FORM
+        assert form["step_id"] == "reauth_confirm"
+
+        credentials = {"username": "admin", "password": "replacement"}
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], credentials)
+        await hass.async_block_till_done()
+
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data == {**MOCK_USER_INPUT, **credentials}
+    assert entry.options == {"device_tracker_mode": "Active only"}
+    AIOSysbus.async_logout.assert_awaited_once()
+    if has_listener:
+        update_listener.assert_awaited_once_with(hass, entry)
+        schedule_reload.assert_not_called()
+    else:
+        update_listener.assert_not_called()
+        schedule_reload.assert_called_once_with(entry.entry_id)

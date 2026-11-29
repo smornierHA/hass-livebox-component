@@ -8,6 +8,10 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
 from sqlalchemy import false
 
+from custom_components.livebox.const import DOMAIN
+
+from .const import PC_408_MAC
+
 
 @pytest.mark.parametrize("AIOSysbus", ["3", "5", "7", "7.1", "7.2"], indirect=True)
 async def test_switch_wifi(
@@ -116,66 +120,64 @@ async def test_switch_wan_access(
     AIOSysbus: AsyncMock,
     service_calls: list[ServiceCall],
 ):
-    """Test that the Wi-Fi switch toggles correctly."""
+    """Read the router's WAN schedule only when the user requests a change."""
+    AIOSysbus.schedule.async_get_schedule.side_effect = None
+    AIOSysbus.schedule.async_get_schedule.return_value = {
+        "data": {"scheduleInfo": {"override": "Enable"}}
+    }
+    AIOSysbus.schedule.async_set_schedule = AsyncMock(return_value={"status": True})
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # --- Initial State Check ---
-    state = hass.states.get("switch.pc_408_wan_access")
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, f"{config_entry.unique_id}_{PC_408_MAC}_wan_access"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_ON
+    AIOSysbus.schedule.async_get_schedule.assert_not_awaited()
 
-    # --- Test Turn On ---
-    # Simulate a service call to turn the switch on
-    data = {
-        ATTR_ENTITY_ID: "switch.pc_408_wan_access",
-    }
-    await hass.services.async_call(Platform.SWITCH, "turn_on", data, blocking=True)
+    await hass.services.async_call(
+        Platform.SWITCH, "turn_off", {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
 
     assert len(service_calls) == 1
+    AIOSysbus.schedule.async_get_schedule.assert_awaited_once_with(
+        {"type": "ToD", "ID": PC_408_MAC}
+    )
+    AIOSysbus.schedule.async_set_schedule.assert_awaited_once_with(
+        {"type": "ToD", "ID": PC_408_MAC, "override": "Disable"}
+    )
 
 
 @pytest.mark.parametrize("AIOSysbus", ["7"], indirect=True)
-async def test_switch_wan_access_override_without_value_disable(
+async def test_switch_wan_access_reports_inventory_block(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
     AIOSysbus: AsyncMock,
-    service_calls: list[ServiceCall],
 ):
-    """Regression test for #281: WAN access switch flips back ON.
-
-    When override=Disable but value=Enable (the box computed value from
-    the weekly schedule doesn't match the manual override), the switch
-    must still report OFF. The old code required BOTH override==Disable
-    AND value==Disable, which caused the switch to flip back to ON.
-    """
-    # Mock schedule to return override=Disable but value=Enable (the bug case)
-    schedule_data = {
-        "data": {
-            "scheduleInfo": {
-                "base": "Weekly",
-                "def": "Enable",
-                "ID": "AA:BB:CC:DD:EE:FF",
-                "override": "Disable",
-                "value": "Enable",
-                "enable": True,
-                "schedule": [],
-            }
-        }
+    """Reflect a WAN block from current router inventory without polling schedules."""
+    device = next(
+        device for device in AIOSysbus.__devices["status"] if device["Key"] == PC_408_MAC
+    )
+    device["WANAccess"] = {"BlockedReasons": "TimeOfDay"}
+    AIOSysbus.schedule.async_get_schedule.side_effect = None
+    AIOSysbus.schedule.async_get_schedule.return_value = {
+        "data": {"scheduleInfo": {"override": "Disable", "value": "Enable"}}
     }
-
-    def _mock_get_schedule(*args, **kwargs):
-        return schedule_data
-
-    AIOSysbus.schedule.async_get_schedule = AsyncMock(side_effect=_mock_get_schedule)
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    # The switch must be OFF because override=Disable, regardless of value
-    state = hass.states.get("switch.pc_408_wan_access")
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, f"{config_entry.unique_id}_{PC_408_MAC}_wan_access"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_OFF
+    AIOSysbus.schedule.async_get_schedule.assert_not_awaited()
 
 
 @pytest.mark.parametrize("AIOSysbus", ["7"], indirect=True)

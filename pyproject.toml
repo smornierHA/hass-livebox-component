@@ -12,7 +12,7 @@ packages = []
 
 [dependency-groups]
 dev = [
-  "aiosysbus==1.2.4",
+  "aiosysbus==1.2.7",
   "async-upnp-client",
   "homeassistant==2026.9.1",
   "prek",

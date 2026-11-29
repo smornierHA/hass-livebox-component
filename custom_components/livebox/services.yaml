@@ -1,13 +1,18 @@
 # Livebox service entries description.
 ---
 remove_call_missed:
-  name: Remove call missed
-  description: Remove a missed call or all if not any specified
+  name: Remove missed calls
+  description: Remove one missed call or all missed calls.
   fields:
-    callId:
-      name: Call Id
-      description: >
-        ID of the call (information in the attribute field of the binary
-        sensor). Value to put in quotation marks. If you omit so that it
-        deletes all calls.
-      example: '"666"'
+    call_id:
+      name: Call ID
+      description: ID from the missed calls sensor. Leave empty to remove all missed calls.
+      example: "666"
+      selector:
+        text:
+    config_entry_id:
+      name: Livebox
+      description: Leave empty to apply the action to all loaded Liveboxes.
+      selector:
+        config_entry:
+          integration: livebox

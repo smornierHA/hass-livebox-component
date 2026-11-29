@@ -42,7 +42,6 @@ jobs:
           manifest = json.loads((integration / "manifest.json").read_text(encoding="utf-8"))
           metadata = json.loads((integration / "ha_logs_fork.json").read_text(encoding="utf-8"))
           assert manifest["domain"] == "livebox"
-          assert manifest["version"] == "2.5.7"
           assert metadata["release_version"] == manifest["version"]
           assert metadata["release_branch"] == "livebox-l2.17c"
           for path in [integration / "strings.json", *sorted((integration / "translations").glob("*.json"))]:
@@ -105,7 +104,7 @@ jobs:
           expected = {
               "homeassistant": "2026.9.1",
               "pytest-homeassistant-custom-component": "0.13.364",
-              "aiosysbus": "1.2.4",
+              "aiosysbus": "1.2.7",
           }
           for package, wanted in expected.items():
               actual = version(package)

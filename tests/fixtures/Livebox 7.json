@@ -9188,7 +9188,7 @@
           }
         },
         {
-          "Key": "**REDACTED**",
+          "Key": "02:00:00:00:04:08",
           "DiscoverySource": "bridge",
           "Name": "PC-408",
           "DeviceType": "Mobile",
@@ -9200,7 +9200,7 @@
           "Master": "",
           "DeviceCategory": "",
           "Location": "",
-          "PhysAddress": "**REDACTED**",
+          "PhysAddress": "02:00:00:00:04:08",
           "Layer2Interface": "wl1",
           "InterfaceName": "vap5g0priv0",
           "MACVendor": "",

@@ -6,7 +6,9 @@ import re
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import (
@@ -15,6 +17,7 @@ from homeassistant.helpers.event import (
 )
 
 from .const import (
+    ATTR_CALL_ID,
     CALLID,
     CONF_KNOWN_CLIENTS,
     CONF_MANAGED_CLIENTS,
@@ -25,7 +28,13 @@ from .coordinator import LiveboxDataUpdateCoordinator
 
 type LiveboxConfigEntry = ConfigEntry[LiveboxDataUpdateCoordinator]
 
-CALLMISSED_SCHEMA = vol.Schema({vol.Optional(CALLID): str})
+CALLMISSED_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CALL_ID): str,
+        vol.Optional(CALLID): str,
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): str,
+    }
+)
 CLIENT_SCHEMA = vol.Schema({vol.Required("mac"): str, vol.Optional("name"): str})
 MANAGE_CLIENT_SCHEMA = vol.Schema({vol.Required("mac"): str})
 CLIENT_INTERNET_ACCESS_SCHEMA = vol.Schema(
@@ -70,6 +79,27 @@ _LEGACY_WAN_ACCESS_RE = re.compile(
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up the Livebox integration."""
+
+    async def async_remove_missed_call(call: ServiceCall) -> None:
+        """Clear calls from one loaded Livebox, or all loaded Liveboxes."""
+        entry_id = call.data.get(ATTR_CONFIG_ENTRY_ID)
+        entries = [
+            entry
+            for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+            if entry_id is None or entry.entry_id == entry_id
+        ]
+        if entry_id is not None and not entries:
+            raise ServiceValidationError(f"Livebox config entry {entry_id} is not loaded")
+
+        call_id = call.data.get(ATTR_CALL_ID, call.data.get(CALLID))
+        for entry in entries:
+            coordinator = entry.runtime_data
+            await coordinator.api.voiceservice.async_clear_calllist({CALLID: call_id})
+            await coordinator.async_refresh()
+
+    hass.services.async_register(
+        DOMAIN, "remove_call_missed", async_remove_missed_call, schema=CALLMISSED_SCHEMA
+    )
     return True
 
 
@@ -116,6 +146,7 @@ def _migrate_wan_access_unique_ids(
 async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> bool:
     """Set up Livebox as config entry."""
     coordinator = LiveboxDataUpdateCoordinator(hass, entry)
+    entry.async_on_unload(coordinator.async_logout)
     await coordinator.async_config_entry_first_refresh()
 
     # HA-LOGS: repair legacy boolean/empty unique_id, while preserving 2.5.5 migration.
@@ -128,18 +159,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
 
     entry.runtime_data = coordinator
 
+    async def async_logout_on_stop(event: Event) -> None:
+        """Close the router session before Home Assistant stops."""
+        await coordinator.async_logout()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_logout_on_stop)
+    )
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    async def async_remove_cmissed(call) -> None:
-        await coordinator.api.voiceservice.async_clear_calllist(
-            {CALLID: call.data.get(CALLID)}
-        )
-        await coordinator.async_refresh()
-
-    hass.services.async_register(
-        DOMAIN, "remove_call_missed", async_remove_cmissed, schema=CALLMISSED_SCHEMA
-    )
 
     # HA-LOGS LIVEBOX L2.1 — explicit whitelist management through HA APIs.
     # Services are intentionally idempotent and never delete registry objects.
@@ -1511,7 +1539,8 @@ async def _async_update_listener(hass: HomeAssistant, entry: LiveboxConfigEntry)
 async def async_remove_config_entry_device(
     hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    """Remove config entry from a device."""
-    return True
+    """Allow removal of a client, while the Livebox remains attached."""
+    gateway = config_entry.runtime_data.get_parent_device_identifier(None)
+    return gateway not in device_entry.identifiers
 
 # HA-LOGS LIVEBOX L2.17B — autonomous DHCP/WAN controls enabled.

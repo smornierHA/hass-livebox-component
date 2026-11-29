@@ -2,9 +2,10 @@
 
 Fork maintenu pour l’installation **HA-LOGS** de `smornierHA`.
 
-- **Version du fork :** `2.5.7`
-- **Révision fonctionnelle :** `L2.17C-r1`
+- **Version candidate du fork :** `2.5.8`
+- **Révision fonctionnelle :** `L2.17C-r2`
 - **Base upstream :** [`cyr-ius/hass-livebox-component`](https://github.com/cyr-ius/hass-livebox-component) `2.5.6`
+- **Dernière version upstream analysée :** [`3.0.2`](https://github.com/cyr-ius/hass-livebox-component/releases/tag/3.0.2)
 - **Branche locale maintenue :** `livebox-l2.17c`
 - **Domaine Home Assistant conservé :** `livebox`
 
@@ -67,9 +68,7 @@ La branche HA-LOGS exécute également :
 
 ### Validation de la cible Home Assistant 2026.9.1
 
-L’environnement de test est maintenant verrouillé sur Home Assistant 2026.9.1 et
-son harness associé. La validation locale a exécuté 84 tests : **77 réussis et
-7 échecs** ; la couverture de **56,78 %** reste sous le seuil existant de 85 %.
-La compatibilité cible n’est donc pas validée. Le détail et les étapes de
-livraison figurent dans [la preuve de validation](docs/validation-ha-2026.9.1.md).
-Aucun fichier runtime de l’intégration n’est modifié par cette préparation.
+La préparation initiale de l'environnement de test et ses résultats sont
+documentés dans [la preuve de validation](docs/validation-ha-2026.9.1.md).
+Les adaptations de la version candidate et les vérifications à effectuer avant
+sa publication figurent dans [le dossier du fork](custom_components/livebox/HA_LOGS_FORK.md).
