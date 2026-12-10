@@ -6,14 +6,14 @@
 - **Base upstream intégrée :** `cyr-ius/hass-livebox-component` **2.5.6**
 - **Révision candidate :** `L2.17C-r2`
 - **Version candidate du fork :** `2.5.8`
-- **Dernière version upstream analysée :** `3.0.2` (`1bc01f39eb6429587e487e16333defdc0471ca77`)
+- **Dernière version upstream analysée :** `3.0.3` (`f1cc566a1d39a399f84d56a822bd3e313ca6a5e4`)
 - **Dépôt publié :** `smornierHA/hass-livebox-component`
 - **Branche maintenue :** `livebox-l2.17c`
 - **Correctif upstream 2.5.6 fusionné :** Recorder / attributs non enregistrés (`ca5c291`)
 - **Outillage de test :** `pyproject.toml` et `uv.lock` repris du commit upstream `ff5e445` pour Python 3.14, sans fusion de code runtime.
 - **Politique :** une mise à jour HACS directe depuis le dépôt upstream est interdite, car elle écraserait les adaptations HA-LOGS.
 
-## Correctifs repris de la version amont 3.0.2
+## Correctifs repris de la version amont 3.0.3
 
 - `aiosysbus` 1.2.7, renouvellement de session après une coupure, réauthentification
   après un changement de mot de passe et libération des sessions lors de l'arrêt,
@@ -26,6 +26,20 @@
 - Calendrier des appels, anonymisation des diagnostics et ciblage du service
   `remove_call_missed`. Le service accepte aussi bien `call_id` que l'ancien
   champ `callId`.
+- Compatibilité de la mise à jour des liens entre clients et répéteurs avec
+  `DeviceInfo` dans Home Assistant 2026.12.
+
+## Adaptations HA-LOGS pour Home Assistant 2026.12
+
+- Les nouveaux trackers du catalogue sont activés par défaut. Home Assistant
+  a inversé le défaut de `ScannerEntity` en 2026.11. Les désactivations déjà
+  enregistrées dans le registre sont préservées.
+- Le nom et le rattachement de chaque client sont recherchés dans le registre
+  de son entrée Livebox. La résolution par MAC vérifie aussi le propriétaire
+  du tracker. Les consultations des registres utilisées par le fork sont
+  propres à l'entrée Livebox et leurs identifiants sont conservés.
+- `via_device` reste utilisé pour lier les appareils dans le registre.
+  Home Assistant prévoit la fin de sa compatibilité en 2027.8.
 
 Le fork conserve son domaine et ses identités d'entités. La nouvelle option WAN
 de l'amont repose sur un fonctionnement différent du fork : suppression des
@@ -41,9 +55,11 @@ expire l'ancienne session selon son propre délai.
 ## Validation du candidat
 
 La suite verrouillée sur Home Assistant 2026.9.1 et `aiosysbus` 1.2.7 passe ses
-97 tests. La couverture globale est de 61,19 %, sous le seuil CI de 85 %.
-Sous Home Assistant 2026.11.3, le test de compatibilité charge les modules du
-fork et vérifie le service des appels manqués avec des entrées simulées.
+179 tests. Elle atteint 87,79 % de couverture, pour un seuil CI de 85 %.
+Un essai séparé avec Home Assistant 2026.12.1, Python 3.14.10 et une Livebox 7
+simulée confirme le démarrage des six plateformes, les 27 trackers avec état,
+les trois sources fraîches, la reprise après une coupure, la reconfiguration,
+le service des appels manqués et la fermeture de session au déchargement.
 La recette sur la Livebox réelle reste à effectuer avant publication stable.
 
 ## Responsabilités locales principales

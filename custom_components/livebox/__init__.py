@@ -10,7 +10,8 @@ from homeassistant.const import ATTR_CONFIG_ENTRY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_track_device_registry_updated_event,
     async_track_entity_registry_updated_event,
@@ -25,6 +26,7 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import LiveboxDataUpdateCoordinator
+from .helpers import get_client_tracker_entry
 
 type LiveboxConfigEntry = ConfigEntry[LiveboxDataUpdateCoordinator]
 
@@ -50,9 +52,7 @@ SYNC_NAME_SCHEMA = vol.Schema(
         vol.Optional("dry_run", default=True): bool,
     }
 )
-SYNC_NAMES_SCHEMA = vol.Schema(
-    {vol.Optional("dry_run", default=True): bool}
-)
+SYNC_NAMES_SCHEMA = vol.Schema({vol.Optional("dry_run", default=True): bool})
 REFRESH_LEASE_SCHEMA = vol.Schema(
     {
         vol.Required("mac"): str,
@@ -152,7 +152,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
     await coordinator.async_config_entry_first_refresh()
 
     # HA-LOGS: repair legacy boolean/empty unique_id, while preserving 2.5.5 migration.
-    if (not isinstance(entry.unique_id, str) or not entry.unique_id) and coordinator.unique_id:
+    if (
+        not isinstance(entry.unique_id, str) or not entry.unique_id
+    ) and coordinator.unique_id:
         hass.config_entries.async_update_entry(entry, unique_id=coordinator.unique_id)
 
     # 2.5.5: migrate legacy WAN access switch unique_ids (issue #287).
@@ -179,7 +181,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {call.data.get('mac')}")
 
@@ -208,7 +212,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         # that point on L2.3 stable naming protects it from later router regressions.
         if authorize and mac not in before:
             current_coordinator = getattr(current_entry, "runtime_data", None)
-            runtime_data = getattr(current_coordinator, "data", {}) if current_coordinator else {}
+            runtime_data = (
+                getattr(current_coordinator, "data", {}) if current_coordinator else {}
+            )
             livebox_device = None
             for source_name in ("devices", "device_inventory"):
                 for key, item in runtime_data.get(source_name, {}).items():
@@ -223,7 +229,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                 for name_item in livebox_device.get("Names", []) or []:
                     if (
                         isinstance(name_item, dict)
-                        and str(name_item.get("Source") or "").strip().casefold() == "webui"
+                        and str(name_item.get("Source") or "").strip().casefold()
+                        == "webui"
                     ):
                         livebox_name = str(name_item.get("Name") or "").strip()
                         if livebox_name:
@@ -235,9 +242,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
 
             entity_registry = er.async_get(hass)
             device_registry = dr.async_get(hass)
-            entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-            entity_entry = entity_registry.async_get(entity_id) if entity_id else None
-            device_entry = device_registry.async_get_device_by_identifier((DOMAIN, mac), entry.entry_id)
+            entity_entry, device_entry = _client_registry_context(mac)
 
             explicit_name = ""
             if entity_entry and entity_entry.name:
@@ -291,7 +296,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {value}")
         return mac
@@ -305,15 +312,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         active_coordinator = _active_coordinator()
         livebox_device = _runtime_device(mac, active_coordinator)
         if not isinstance(livebox_device, dict):
-            raise vol.Invalid(f"Client {mac} is not present in the Livebox device inventory")
+            raise vol.Invalid(
+                f"Client {mac} is not present in the Livebox device inventory"
+            )
         if livebox_device.get("Active") is not True:
             raise vol.Invalid(
-                f"Client {mac} is not currently connected; refusing DHCP static lease creation"
+                f"Client {mac} is not currently connected; refusing DHCP static lease "
+                f"creation"
             )
         runtime_ip = str(livebox_device.get("IPAddress") or "").strip()
         if not runtime_ip:
             raise vol.Invalid(
-                f"Client {mac} has no current Livebox IPv4 address; refusing DHCP static lease creation"
+                f"Client {mac} has no current Livebox IPv4 address; refusing DHCP "
+                f"static lease creation"
             )
 
         result = await _async_ensure_static_lease(
@@ -347,7 +358,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         ]
         if len(matches) > 1:
             raise vol.Invalid(
-                f"Client {mac} has multiple static reservations; refusing ambiguous deletion"
+                f"Client {mac} has multiple static reservations; refusing ambiguous "
+                f"deletion"
             )
         if not matches:
             return {
@@ -390,7 +402,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                 (
                     lease
                     for lease in refreshed
-                    if LiveboxDataUpdateCoordinator.normalize_mac(lease.get("mac")) == mac
+                    if LiveboxDataUpdateCoordinator.normalize_mac(lease.get("mac"))
+                    == mac
                 ),
                 None,
             )
@@ -423,16 +436,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         active_coordinator = _active_coordinator()
         livebox_device = _runtime_device(mac, active_coordinator)
         if not isinstance(livebox_device, dict):
-            raise vol.Invalid(f"Client {mac} is not present in the Livebox device inventory")
+            raise vol.Invalid(
+                f"Client {mac} is not present in the Livebox device inventory"
+            )
 
-        blocked_before, reason_before = active_coordinator.wan_block_state(livebox_device)
+        blocked_before, reason_before = active_coordinator.wan_block_state(
+            livebox_device
+        )
         schedule_before = await active_coordinator.async_get_device_schedule(mac)
         override_before = str((schedule_before or {}).get("override") or "").strip()
         target_blocked = not allowed
 
-        if allowed and blocked_before and reason_before and "timeofday" not in reason_before.casefold():
+        if (
+            allowed
+            and blocked_before
+            and reason_before
+            and "timeofday" not in reason_before.casefold()
+        ):
             raise vol.Invalid(
-                f"Client {mac} is blocked for unsupported reason {reason_before!r}; refusing Scheduler override"
+                f"Client {mac} is blocked for unsupported reason {reason_before!r}; "
+                f"refusing Scheduler override"
             )
 
         response = {
@@ -504,7 +527,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         )
         if not verified:
             raise RuntimeError(
-                f"Livebox Scheduler verification failed for {mac}: override={override_after!r}"
+                f"Livebox Scheduler verification failed for {mac}: "
+                f"override={override_after!r}"
             )
 
         try:
@@ -512,13 +536,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         except Exception as err:
             response["coordinator_refresh_error"] = f"{type(err).__name__}: {err}"
             _LOGGER.warning(
-                "Internet access change for %s verified in Scheduler, but coordinator refresh failed: %s",
+                "Internet access change for %s verified in Scheduler, but coordinator "
+                "refresh failed: %s",
                 mac,
                 err,
             )
 
         device_after = _runtime_device(mac, _active_coordinator())
-        blocked_after, reason_after = _active_coordinator().wan_block_state(device_after)
+        blocked_after, reason_after = _active_coordinator().wan_block_state(
+            device_after
+        )
         response.update(
             {
                 "changed": True,
@@ -582,16 +609,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         text = str(value or "").strip()
         return (
             not text
-            or bool(re.fullmatch(r"device[\s_-]*\d+(?:\s+device[\s_-]*\d+)?", text, re.I))
+            or bool(
+                re.fullmatch(r"device[\s_-]*\d+(?:\s+device[\s_-]*\d+)?", text, re.I)
+            )
             or text.casefold() in {"unknown", "no name", "équipement", "equipement"}
         )
 
     def _client_registry_context(mac: str):
         entity_registry = er.async_get(hass)
         device_registry = dr.async_get(hass)
-        entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-        entity_entry = entity_registry.async_get(entity_id) if entity_id else None
-        device_entry = device_registry.async_get_device_by_identifier((DOMAIN, mac), entry.entry_id)
+        entity_entry = get_client_tracker_entry(entity_registry, entry.entry_id, mac)
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, mac), entry.entry_id
+        )
         return entity_entry, device_entry
 
     def _resolve_ha_client_name(mac: str) -> str:
@@ -644,9 +674,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if webui_name:
             return webui_name, "webui"
         aggregate_name = (
-            str(device.get("Name") or "").strip()
-            if isinstance(device, dict)
-            else ""
+            str(device.get("Name") or "").strip() if isinstance(device, dict) else ""
         )
         return aggregate_name, "aggregate"
 
@@ -660,8 +688,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                     return item
         return None
 
-
-    # HA-LOGS LIVEBOX L2.17A — explicit managed identity. This is the lazy materialization
+    # HA-LOGS LIVEBOX L2.17A — explicit managed identity. This is the lazy
+    # materialization
     # primitive used by the dashboard when a user opens more-info on a client
     # that is not yet represented by a live HA entity. It does NOT whitelist the
     # client and does NOT create/remove any DHCP lease.
@@ -671,7 +699,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {call.data.get('mac')}")
 
@@ -687,7 +717,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             raise RuntimeError("Livebox config entry is no longer available")
 
         webui_name = _livebox_webui_name(livebox_device)
-        initial_name = webui_name or str(livebox_device.get("Name") or "").strip() or mac
+        initial_name = (
+            webui_name or str(livebox_device.get("Name") or "").strip() or mac
+        )
         already_managed = mac in active_coordinator.managed_client_keys()
 
         if not already_managed:
@@ -732,7 +764,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {mac}")
 
@@ -754,7 +788,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         livebox_device = _runtime_device(mac, active_coordinator)
         if not isinstance(livebox_device, dict):
             raise vol.Invalid(
-                f"Client {mac} is not present in the Livebox device inventory; refusing name sync"
+                f"Client {mac} is not present in the Livebox device inventory; "
+                f"refusing name sync"
             )
 
         # HA-LOGS LIVEBOX L2.11 — registry rename events may carry a
@@ -799,7 +834,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         auth = getattr(active_coordinator.api.devices, "_auth", None)
         post = getattr(auth, "post", None) if auth is not None else None
         if not callable(post):
-            raise RuntimeError("aiosysbus authenticated Sysbus transport is unavailable")
+            raise RuntimeError(
+                "aiosysbus authenticated Sysbus transport is unavailable"
+            )
 
         object_path = f"Devices.Device.{mac}"
         await post(object_path, "setName", {"name": desired_name})
@@ -848,11 +885,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
 
     async def _async_read_dynamic_lease(active_coordinator, mac: str):
         for lease in await active_coordinator.async_get_dhcp_leases():
-            if LiveboxDataUpdateCoordinator.normalize_mac(lease.get("Mac Address")) == mac:
+            if (
+                LiveboxDataUpdateCoordinator.normalize_mac(lease.get("Mac Address"))
+                == mac
+            ):
                 return lease
         return None
 
-    async def _async_restore_static_lease(active_coordinator, mac: str, ip: str) -> bool:
+    async def _async_restore_static_lease(
+        active_coordinator, mac: str, ip: str
+    ) -> bool:
         # Legacy L2.13 helper retained only for compatibility with the probe code.
         # L2.13.1 disables every destructive caller; do not use this helper for
         # normal authorization/repair flows.
@@ -865,8 +907,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             )
         restored = await _async_read_static_lease(active_coordinator, mac)
         return bool(
-            restored is not None
-            and str(restored.get("ip") or "").strip() == ip
+            restored is not None and str(restored.get("ip") or "").strip() == ip
         )
 
     # HA-LOGS LIVEBOX L2.13.1 — non-destructive static lease safety primitive.
@@ -887,7 +928,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {mac}")
 
@@ -923,8 +966,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         )
         if runtime_ip != desired_ip and not offline_inventory_match:
             raise vol.Invalid(
-                f"Client {mac} runtime/inventory IP does not confirm requested reservation {desired_ip!r} "
-                f"(runtime={runtime_ip!r}, active={client_active}, inventory={sorted(inventory_ipv4)})"
+                f"Client {mac} runtime/inventory IP does not confirm requested "
+                f"reservation {desired_ip!r} "
+                f"(runtime={runtime_ip!r}, active={client_active}, "
+                f"inventory={sorted(inventory_ipv4)})"
             )
 
         # HA-LOGS LIVEBOX L2.13.3 — create reservations with DHCP addStaticLease.
@@ -945,11 +990,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         current_ip = str((same_mac or {}).get("ip") or "").strip()
         if ip_owner:
             raise vol.Invalid(
-                f"IP {desired_ip} is already statically reserved for {ip_owner}; refusing overwrite"
+                f"IP {desired_ip} is already statically reserved for {ip_owner}; "
+                f"refusing overwrite"
             )
         if same_mac is not None and current_ip != desired_ip:
             raise vol.Invalid(
-                f"Client {mac} already has static IP {current_ip}; refusing destructive move to {desired_ip}"
+                f"Client {mac} already has static IP {current_ip}; refusing "
+                f"destructive move to {desired_ip}"
             )
 
         response = {
@@ -973,7 +1020,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         auth = getattr(active_coordinator.api.dhcp, "_auth", None)
         post = getattr(auth, "post", None) if auth is not None else None
         if not callable(post):
-            raise RuntimeError("aiosysbus authenticated DHCP Sysbus transport is unavailable")
+            raise RuntimeError(
+                "aiosysbus authenticated DHCP Sysbus transport is unavailable"
+            )
         await post(
             "DHCPv4.Server.Pool.default",
             "addStaticLease",
@@ -989,7 +1038,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                 (
                     lease
                     for lease in refreshed_leases
-                    if LiveboxDataUpdateCoordinator.normalize_mac(lease.get("mac")) == mac
+                    if LiveboxDataUpdateCoordinator.normalize_mac(lease.get("mac"))
+                    == mac
                     and str(lease.get("ip") or "").strip() == desired_ip
                 ),
                 None,
@@ -1005,7 +1055,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         )
         if verified_lease is None:
             raise RuntimeError(
-                f"Static reservation {mac} -> {desired_ip} could not be verified after additive write"
+                f"Static reservation {mac} -> {desired_ip} could not be verified after "
+                f"additive write"
             )
 
         try:
@@ -1058,7 +1109,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                 result = await _async_sync_client_name(mac, False, desired_name)
             except vol.Invalid as err:
                 # Eligibility failures (e.g. no static reservation) are safe skips.
-                _LOGGER.debug("Skipping automatic Livebox name sync for %s: %s", mac, err)
+                _LOGGER.debug(
+                    "Skipping automatic Livebox name sync for %s: %s", mac, err
+                )
                 return
             except Exception:
                 _LOGGER.exception("Automatic Livebox name sync failed for %s", mac)
@@ -1066,7 +1119,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
 
             if result.get("changed"):
                 _LOGGER.info(
-                    "Automatically synchronized Livebox client %s to HA name %r (verified=%s)",
+                    "Automatically synchronized Livebox client %s to HA name %r "
+                    "(verified=%s)",
                     mac,
                     result.get("ha_name"),
                     result.get("verified"),
@@ -1097,10 +1151,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             entity_registry = er.async_get(hass)
             device_registry = dr.async_get(hass)
 
-            if device_entry is not None and str(device_entry.name_by_user or "").strip() != desired:
-                device_registry.async_update_device(device_entry.id, name_by_user=desired)
-            if entity_entry is not None and str(entity_entry.name or "").strip() != desired:
-                entity_registry.async_update_entity(entity_entry.entity_id, name=desired)
+            if (
+                device_entry is not None
+                and str(device_entry.name_by_user or "").strip() != desired
+            ):
+                device_registry.async_update_device(
+                    device_entry.id, name_by_user=desired
+                )
+            if (
+                entity_entry is not None
+                and str(entity_entry.name or "").strip() != desired
+            ):
+                entity_registry.async_update_entity(
+                    entity_entry.entity_id, name=desired
+                )
 
             await _async_auto_sync_name(mac, desired)
         finally:
@@ -1221,9 +1285,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                     change["livebox_name_after"] = result.get("livebox_sync_name_after")
                 report["changes"].append(change)
 
-        report["ok"] = (
-            report["failed"] == 0
-            and (dry_run or report["verification_failed"] == 0)
+        report["ok"] = report["failed"] == 0 and (
+            dry_run or report["verification_failed"] == 0
         )
         return report
 
@@ -1237,7 +1300,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if (
             len(parts) != 6
             or any(len(part) != 2 for part in parts)
-            or any(any(char not in "0123456789ABCDEF" for char in part) for part in parts)
+            or any(
+                any(char not in "0123456789ABCDEF" for char in part) for part in parts
+            )
         ):
             raise vol.Invalid(f"Invalid MAC address: {call.data.get('mac')}")
 
@@ -1259,7 +1324,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
 
         livebox_before = _runtime_device(mac, active_coordinator)
         if not isinstance(livebox_before, dict):
-            raise vol.Invalid(f"Client {mac} is not present in the Livebox device inventory")
+            raise vol.Invalid(
+                f"Client {mac} is not present in the Livebox device inventory"
+            )
         # HA-LOGS LIVEBOX L2.15.1 — offline clients have no live IPAddress,
         # but their retained device inventory still carries the last IPv4 object.
         # For active clients require the real runtime IP. For offline clients,
@@ -1274,17 +1341,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         if client_active:
             if runtime_ip != old_ip:
                 raise vol.Invalid(
-                    f"Client {mac} active runtime IP {runtime_ip!r} does not match static IP {old_ip!r}; refusing rebuild"
+                    f"Client {mac} active runtime IP {runtime_ip!r} does not match "
+                    f"static IP {old_ip!r}; refusing rebuild"
                 )
             ip_verification_source = "runtime"
         else:
             if runtime_ip and runtime_ip != old_ip:
                 raise vol.Invalid(
-                    f"Client {mac} offline retained runtime IP {runtime_ip!r} conflicts with static IP {old_ip!r}; refusing rebuild"
+                    f"Client {mac} offline retained runtime IP {runtime_ip!r} "
+                    f"conflicts with static IP {old_ip!r}; refusing rebuild"
                 )
             if old_ip not in inventory_ipv4:
                 raise vol.Invalid(
-                    f"Client {mac} offline inventory does not retain static IP {old_ip!r}; refusing rebuild"
+                    f"Client {mac} offline inventory does not retain static IP "
+                    f"{old_ip!r}; refusing rebuild"
                 )
             ip_verification_source = "device_inventory"
 
@@ -1299,7 +1369,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         )
         if same_mac_ips != [old_ip]:
             raise vol.Invalid(
-                f"Client {mac} has ambiguous static reservations {same_mac_ips}; refusing rebuild"
+                f"Client {mac} has ambiguous static reservations {same_mac_ips}; "
+                f"refusing rebuild"
             )
         for lease in leases_before:
             lease_mac = LiveboxDataUpdateCoordinator.normalize_mac(lease.get("mac"))
@@ -1346,29 +1417,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
         async with auto_name_sync_lock:
             # Revalidate every mutable fact immediately before the only delete.
             if mac not in _active_coordinator().known_client_keys():
-                raise RuntimeError("Whitelist changed since preflight; refusing rebuild")
+                raise RuntimeError(
+                    "Whitelist changed since preflight; refusing rebuild"
+                )
             static_locked = await _async_read_static_lease(active_coordinator, mac)
-            if static_locked is None or str(static_locked.get("ip") or "").strip() != old_ip:
-                raise RuntimeError("Static reservation changed since preflight; refusing rebuild")
+            if (
+                static_locked is None
+                or str(static_locked.get("ip") or "").strip() != old_ip
+            ):
+                raise RuntimeError(
+                    "Static reservation changed since preflight; refusing rebuild"
+                )
             livebox_locked = _runtime_device(mac, active_coordinator)
             if not isinstance(livebox_locked, dict):
-                raise RuntimeError("Livebox device disappeared since preflight; refusing rebuild")
+                raise RuntimeError(
+                    "Livebox device disappeared since preflight; refusing rebuild"
+                )
             locked_active = livebox_locked.get("Active") is True
             locked_ip = str(livebox_locked.get("IPAddress") or "").strip()
             locked_inventory_ipv4 = {
                 str(address.get("Address") or "").strip()
                 for address in (livebox_locked.get("IPv4Address", []) or [])
-                if isinstance(address, dict) and str(address.get("Address") or "").strip()
+                if isinstance(address, dict)
+                and str(address.get("Address") or "").strip()
             }
             if locked_active:
                 if locked_ip != old_ip:
                     raise RuntimeError(
-                        f"Runtime IP changed since preflight ({locked_ip!r}); refusing rebuild"
+                        f"Runtime IP changed since preflight ({locked_ip!r}); refusing "
+                        f"rebuild"
                     )
             elif locked_ip:
                 if locked_ip != old_ip:
                     raise RuntimeError(
-                        f"Offline retained runtime IP changed since preflight ({locked_ip!r}); refusing rebuild"
+                        f"Offline retained runtime IP changed since preflight "
+                        f"({locked_ip!r}); refusing rebuild"
                     )
             elif old_ip not in locked_inventory_ipv4:
                 raise RuntimeError(
@@ -1378,7 +1461,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             # Make HA-authoritative webui naming correct before rebuilding.
             name_before = await _async_sync_client_name(mac, False)
             if not name_before.get("verified"):
-                raise RuntimeError("Livebox name could not be verified before DHCP rebuild")
+                raise RuntimeError(
+                    "Livebox name could not be verified before DHCP rebuild"
+                )
 
             await active_coordinator.api.dhcp.async_del_dhcp_staticlease(
                 {"MACAddress": mac}
@@ -1393,7 +1478,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                     break
             if still_present is not None:
                 raise RuntimeError(
-                    "deleteStaticLease could not be verified; refusing replacement write"
+                    "deleteStaticLease could not be verified; refusing replacement "
+                    "write"
                 )
 
             # The only recovery action is the same exact additive MAC/IP write.
@@ -1423,7 +1509,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
                 response["recovery_attempts"] = 4
                 response["add_errors"] = add_errors[-5:]
                 raise RuntimeError(
-                    f"Static reservation {mac} -> {old_ip} could not be restored after repeated addStaticLease attempts"
+                    f"Static reservation {mac} -> {old_ip} could not be restored after "
+                    f"repeated addStaticLease attempts"
                 )
 
             final_static = await _async_read_static_lease(active_coordinator, mac)
@@ -1434,7 +1521,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             )
             if final_ip != old_ip:
                 raise RuntimeError(
-                    f"Static reservation verification returned {final_ip!r}, expected {old_ip!r}"
+                    f"Static reservation verification returned {final_ip!r}, expected "
+                    f"{old_ip!r}"
                 )
 
             try:
@@ -1442,7 +1530,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LiveboxConfigEntry) -> b
             except Exception as err:
                 response["coordinator_refresh_error"] = f"{type(err).__name__}: {err}"
                 _LOGGER.warning(
-                    "Static lease refresh %s -> %s verified, but coordinator refresh failed: %s",
+                    "Static lease refresh %s -> %s verified, but coordinator refresh "
+                    "failed: %s",
                     mac,
                     old_ip,
                     err,
@@ -1544,5 +1633,6 @@ async def async_remove_config_entry_device(
     """Allow removal of a client, while the Livebox remains attached."""
     gateway = config_entry.runtime_data.get_parent_device_identifier(None)
     return gateway not in device_entry.identifiers
+
 
 # HA-LOGS LIVEBOX L2.17B — autonomous DHCP/WAN controls enabled.

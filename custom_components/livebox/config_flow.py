@@ -44,8 +44,8 @@ from .const import (
     DEFAULT_USERNAME,
     DEFAULT_WAN_ACCESS_SWITCH_CREATION,
     DEFAULT_WIFI_TRACKING,
-    ENTITY_CREATION_MODES,
     DOMAIN,
+    ENTITY_CREATION_MODES,
 )
 from .coordinator import LOGOUT_TIMEOUT
 
@@ -246,7 +246,8 @@ class LiveboxOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle a flow initialized by the user."""
         if user_input:
-            # HA-LOGS LIVEBOX L2.17A — preserve internal options such as managed_clients when
+            # HA-LOGS LIVEBOX L2.17A — preserve internal options such as managed_clients
+            # when
             # the visible Options Flow is saved. The form updates only its own keys.
             merged_options = dict(self.config_entry.options)
             merged_options.update(user_input)
@@ -270,8 +271,14 @@ class LiveboxOptionsFlowHandler(config_entries.OptionsFlow):
                             CONF_DISPLAY_DEVICES, default=DEFAULT_DISPLAY_DEVICES
                         ): vol.In(["All", "Active only"]),
                         # HA-LOGS LIVEBOX L1: defaults preserve historical behavior.
-                        vol.Required(CONF_DEVICE_TRACKER_CREATION, default=DEFAULT_DEVICE_TRACKER_CREATION): vol.In(ENTITY_CREATION_MODES),
-                        vol.Required(CONF_WAN_ACCESS_SWITCH_CREATION, default=DEFAULT_WAN_ACCESS_SWITCH_CREATION): vol.In(ENTITY_CREATION_MODES),
+                        vol.Required(
+                            CONF_DEVICE_TRACKER_CREATION,
+                            default=DEFAULT_DEVICE_TRACKER_CREATION,
+                        ): vol.In(ENTITY_CREATION_MODES),
+                        vol.Required(
+                            CONF_WAN_ACCESS_SWITCH_CREATION,
+                            default=DEFAULT_WAN_ACCESS_SWITCH_CREATION,
+                        ): vol.In(ENTITY_CREATION_MODES),
                         vol.Optional(CONF_KNOWN_CLIENTS, default=""): str,
                     },
                 ),

@@ -117,7 +117,9 @@ async def async_setup_entry(
                 or preferred_livebox_name(device)
                 or normalized
             )
-            stable_name = get_stable_client_name(hass, normalized, initializer)
+            stable_name = get_stable_client_name(
+                hass, entry.entry_id, normalized, initializer
+            )
             entities.append(
                 DeviceWANAccessSwitch(
                     coordinator,
@@ -196,7 +198,9 @@ class DeviceWANAccessSwitch(LiveboxEntity, SwitchEntity):  # pyrefly: ignore[inc
         )
 
     def _current_device(self) -> dict[str, Any]:
-        return get_catalog_device(self.coordinator, self._device_key) or self._device or {}
+        return (
+            get_catalog_device(self.coordinator, self._device_key) or self._device or {}
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -216,7 +220,8 @@ class DeviceWANAccessSwitch(LiveboxEntity, SwitchEntity):  # pyrefly: ignore[inc
         blocked, reason = self.coordinator.wan_block_state(self._current_device())
         if blocked and reason and "timeofday" not in reason.casefold():
             raise HomeAssistantError(
-                f"Device {self._device_key} is blocked for unsupported reason {reason!r}"
+                f"Device {self._device_key} is blocked for unsupported reason "
+                f"{reason!r}"
             )
         if schedule:
             parameters = {

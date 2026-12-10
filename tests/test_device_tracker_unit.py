@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
 
 from custom_components.livebox.const import DOMAIN
@@ -72,18 +73,29 @@ async def test_device_tracker_updates_via_device_on_coordinator_refresh() -> Non
         "topology_via_device": {"DD:DD:DD:DD:DD:01": "CC:CC:CC:CC:CC:01"},
     }
 
-    with patch(
-        "custom_components.livebox.device_tracker.dr.async_get",
-        return_value=registry,
+    with (
+        patch(
+            "custom_components.livebox.device_tracker.dr.async_get",
+            return_value=registry,
+        ),
+        patch.object(
+            LiveboxDeviceScannerEntity,
+            "device_info",
+            new_callable=PropertyMock,
+            return_value=SimpleNamespace(),
+        ),
     ):
         entity._handle_coordinator_update()
 
     assert entity._attr_ip_address == "192.168.1.99"
-    assert entity.device_info is not None
-    assert entity.device_info["via_device"] == (DOMAIN, "CC:CC:CC:CC:CC:01")
-    registry.async_get_or_create.assert_called_once()
-    assert registry.async_get_or_create.call_args.kwargs["config_entry_id"] == "entry-1"
-    assert registry.async_get_or_create.call_args.kwargs["via_device"] == (
-        DOMAIN,
-        "CC:CC:CC:CC:CC:01",
+    assert entity.device_info == DeviceInfo(
+        name="Device-Repeater-5g-1",
+        identifiers={(DOMAIN, "DD:DD:DD:DD:DD:01")},
+        via_device=(DOMAIN, "CC:CC:CC:CC:CC:01"),
+    )
+    registry.async_get_or_create.assert_called_once_with(
+        config_entry_id="entry-1",
+        name="Device-Repeater-5g-1",
+        identifiers={(DOMAIN, "DD:DD:DD:DD:DD:01")},
+        via_device=(DOMAIN, "CC:CC:CC:CC:CC:01"),
     )

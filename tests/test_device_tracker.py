@@ -115,6 +115,47 @@ async def test_device_tracker_new_device(
     assert state is not None
 
 
+async def test_tracker_default_preserves_user_disabled_choice(
+    hass: HomeAssistant, config_entry: ConfigEntry, AIOSysbus: MagicMock
+) -> None:
+    """Track a new catalog client and leave the user's disabled tracker alone."""
+    disabled_mac = "02:00:00:00:04:09"
+    AIOSysbus.__devices["status"].append(
+        {
+            "Key": disabled_mac,
+            "PhysAddress": disabled_mac,
+            "Name": "User disabled client",
+            "IPAddress": "192.168.10.49",
+            "Active": True,
+            "Tags": "lan edev mac wifi",
+        }
+    )
+    registry = er.async_get(hass)
+    disabled = registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        disabled_mac,
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    new_id = registry.async_get_entity_id("device_tracker", DOMAIN, PC_408_MAC)
+    assert new_id is not None
+    new_entry = registry.async_get(new_id)
+    assert new_entry is not None
+    assert new_entry.disabled_by is None
+    state = hass.states.get(new_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    disabled_entry = registry.async_get(disabled.entity_id)
+    assert disabled_entry is not None
+    assert disabled_entry.disabled_by == er.RegistryEntryDisabler.USER
+    assert hass.states.get(disabled.entity_id) is None
+
+
 async def test_device_tracker_adds_repeaters_before_clients(
     hass: HomeAssistant,
 ) -> None:
@@ -131,6 +172,7 @@ async def test_device_tracker_adds_repeaters_before_clients(
             normalize_mac=LiveboxDataUpdateCoordinator.normalize_mac,
             unique_id="LIVEBOX-1",
             config_entry=SimpleNamespace(
+                entry_id="tracker-order-fixture",
                 data={"host": "192.168.1.1", "port": 80},
                 options={},
             ),
@@ -161,8 +203,7 @@ async def test_device_tracker_adds_repeaters_before_clients(
         ),
     )
     coordinator.data["canonical_catalog"] = {
-        mac: {"device": device}
-        for mac, device in coordinator.data["devices"].items()
+        mac: {"device": device} for mac, device in coordinator.data["devices"].items()
     }
 
     created = []
@@ -220,7 +261,7 @@ def test_device_tracker_adds_associated_wifi_stats() -> None:
                             }
                         },
                     }
-                ]
+                ],
             },
             config_entry=SimpleNamespace(
                 data={"host": "192.168.1.1", "port": 80},

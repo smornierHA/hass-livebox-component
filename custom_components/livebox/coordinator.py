@@ -6,7 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from aiosysbus import AIOSysbus
 from aiosysbus.exceptions import (
@@ -31,20 +31,20 @@ from .const import (
     CONF_DEVICE_TRACKER_CREATION,
     CONF_DISPLAY_DEVICES,
     CONF_KNOWN_CLIENTS,
-    CONF_MANAGED_CLIENTS,
     CONF_LAN_TRACKING,
+    CONF_MANAGED_CLIENTS,
     CONF_USE_TLS,
-    CONF_WAN_ACCESS_SWITCH_CREATION,
     CONF_VERIFY_TLS,
+    CONF_WAN_ACCESS_SWITCH_CREATION,
     CONF_WIFI_TRACKING,
     DEFAULT_DEVICE_TRACKER_CREATION,
     DEFAULT_DISPLAY_DEVICES,
     DEFAULT_LAN_TRACKING,
     DEFAULT_WAN_ACCESS_SWITCH_CREATION,
     DEFAULT_WIFI_TRACKING,
+    DOMAIN,
     ENTITY_CREATION_DISABLED,
     ENTITY_CREATION_KNOWN_ONLY,
-    DOMAIN,
 )
 from .helpers import find_item
 
@@ -340,9 +340,7 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 mac_raw = first_value(
                     node, {"macaddress", "macaddr", "mac", "physaddress"}
                 )
-                ip_raw = first_value(
-                    node, {"ipaddress", "ipaddr", "ipv4address", "ip"}
-                )
+                ip_raw = first_value(node, {"ipaddress", "ipaddr", "ipv4address", "ip"})
                 mac = self.normalize_mac(mac_raw)
                 if mac and ip_raw:
                     name_raw = first_value(
@@ -377,7 +375,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return str(value).strip().replace("-", ":").upper()
 
     @classmethod
-    def classify_network_type(cls, device: dict[str, Any], guest_macs: set[str] | None = None) -> str:
+    def classify_network_type(
+        cls, device: dict[str, Any], guest_macs: set[str] | None = None
+    ) -> str:
         """Classify as wired, wifi, guest_wifi or unknown; Tags outrank ETH0."""
         mac = cls.normalize_mac(device.get("Key") or device.get("PhysAddress"))
         interface_name = str(device.get("InterfaceName") or "").lower()
@@ -388,9 +388,17 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             tags = {str(item).lower() for item in raw_tags}
         else:
             tags = set()
-        if ((mac and guest_macs and mac in guest_macs) or "guest" in tags or "guest" in interface_name):
+        if (
+            (mac and guest_macs and mac in guest_macs)
+            or "guest" in tags
+            or "guest" in interface_name
+        ):
             return "guest_wifi"
-        if ("wifi" in tags or interface_name.startswith(("vap", "wlan", "wl")) or bool(device.get("OperatingFrequencyBand"))):
+        if (
+            "wifi" in tags
+            or interface_name.startswith(("vap", "wlan", "wl"))
+            or bool(device.get("OperatingFrequencyBand"))
+        ):
             return "wifi"
         if "eth" in tags or interface_name.startswith("eth"):
             return "wired"
@@ -411,7 +419,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         wan = device.get("WANAccess", {}) or {}
         raw_reason = wan.get("BlockedReasons") if isinstance(wan, dict) else ""
         if isinstance(raw_reason, (list, tuple, set)):
-            reason = ",".join(str(value).strip() for value in raw_reason if str(value).strip())
+            reason = ",".join(
+                str(value).strip() for value in raw_reason if str(value).strip()
+            )
         else:
             reason = str(raw_reason or "").strip()
         raw_tags = device.get("Tags", "")
@@ -439,7 +449,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             values = list(raw)
         else:
             values = []
-        return {normalized for value in values if (normalized := self.normalize_mac(value))}
+        return {
+            normalized for value in values if (normalized := self.normalize_mac(value))
+        }
 
     def managed_client_keys(self) -> set[str]:
         raw = self.config_entry.options.get(CONF_MANAGED_CLIENTS, "")
@@ -450,9 +462,7 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         else:
             values = []
         return {
-            normalized
-            for value in values
-            if (normalized := self.normalize_mac(value))
+            normalized for value in values if (normalized := self.normalize_mac(value))
         }
 
     def should_create_client_entity(self, device_key: str, option_key: str) -> bool:
@@ -483,9 +493,18 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 counts["wired"] += 1
         return counts
 
-    def build_client_summary(self, devices: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    def build_client_summary(
+        self, devices: dict[str, dict[str, Any]]
+    ) -> dict[str, Any]:
         known = self.known_client_keys()
-        counts = {"online": len(devices), "wifi": 0, "ethernet": 0, "guest": 0, "known": 0, "unknown": 0}
+        counts = {
+            "online": len(devices),
+            "wifi": 0,
+            "ethernet": 0,
+            "guest": 0,
+            "known": 0,
+            "unknown": 0,
+        }
         unknown_clients: list[dict[str, Any]] = []
         guest_clients: list[dict[str, Any]] = []
         for key, device in devices.items():
@@ -516,7 +535,11 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
                 counts["unknown"] += 1
                 if len(unknown_clients) < 25:
                     unknown_clients.append(client)
-        return {**counts, "unknown_clients": unknown_clients, "guest_clients": guest_clients}
+        return {
+            **counts,
+            "unknown_clients": unknown_clients,
+            "guest_clients": guest_clients,
+        }
 
     def build_inventory_summary(
         self,
@@ -550,7 +573,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             )
         unwhitelisted_clients.sort(
             key=lambda item: (
-                not item["active"], str(item["name"]).casefold(), item["mac"]
+                not item["active"],
+                str(item["name"]).casefold(),
+                item["mac"],
             )
         )
         return {
@@ -609,7 +634,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             )
         static_clients.sort(
             key=lambda item: (
-                not item["active"], str(item["name"]).casefold(), item["mac"]
+                not item["active"],
+                str(item["name"]).casefold(),
+                item["mac"],
             )
         )
         static_only_clients = [item for item in static_clients if not item["known"]]
@@ -642,7 +669,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             )
         memory_outside_static_clients.sort(
             key=lambda item: (
-                not item["active"], str(item["name"]).casefold(), item["mac"]
+                not item["active"],
+                str(item["name"]).casefold(),
+                item["mac"],
             )
         )
         return {
@@ -676,7 +705,11 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         data = (
             await self._make_request(
                 self.api.topologydiagnostics.async_set_topodiags_build,
-                {"Timeout": TOPOLOGY_BUILD_TIMEOUT, "LLTDIcon": False, "SendXmlFile": False},
+                {
+                    "Timeout": TOPOLOGY_BUILD_TIMEOUT,
+                    "LLTDIcon": False,
+                    "SendXmlFile": False,
+                },
             )
         ).get("status", [])
         if not data or not isinstance(data, list) or not isinstance(data[0], dict):
@@ -722,7 +755,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
             return None
         return data.get("topology_repeaters", {}).get(parent_key)
 
-    async def async_get_callers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    async def async_get_callers(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         callers = []
         cmisseds = []
         calls = (
@@ -842,7 +877,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return devices
 
     async def async_get_wifi_stats(self) -> bool:
-        return (await self._make_request(self.api.nmc.async_get_wifi_stats)).get("data", {})
+        return (await self._make_request(self.api.nmc.async_get_wifi_stats)).get(
+            "data", {}
+        )
 
     async def async_get_fiber_stats(self) -> bool:
         if self.model == 4:
@@ -858,7 +895,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         ).get("status", {})
 
     async def async_get_wan_status(self) -> dict[str, Any]:
-        return (await self._make_request(self.api.nmc.async_get_wan_status)).get("data", {})
+        return (await self._make_request(self.api.nmc.async_get_wan_status)).get(
+            "data", {}
+        )
 
     async def async_get_nmc(self) -> dict[str, Any]:
         return (await self._make_request(self.api.nmc.async_get)).get("status", {})
@@ -868,11 +907,15 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return wifi.get("Enable") is True
 
     async def async_is_guest_wifi(self) -> bool:
-        guest_wifi = (await self._make_request(self.api.nmc.async_get_guest_wifi)).get("status", {})
+        guest_wifi = (await self._make_request(self.api.nmc.async_get_guest_wifi)).get(
+            "status", {}
+        )
         return guest_wifi.get("Enable") is True
 
     async def async_get_ddns(self) -> list[Any]:
-        ddns = (await self._make_request(self.api.dyndns.async_get_hosts)).get("status", {})
+        ddns = (await self._make_request(self.api.dyndns.async_get_hosts)).get(
+            "status", {}
+        )
         return ddns if isinstance(ddns, list) else []
 
     async def async_get_device_schedule(self, device_key):
@@ -883,7 +926,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         return data.get("scheduleInfo", {})
 
     async def async_is_remote_access(self) -> bool:
-        ra = (await self._make_request(self.api.remoteaccess.async_get)).get("status", {})
+        ra = (await self._make_request(self.api.remoteaccess.async_get)).get(
+            "status", {}
+        )
         return ra.get("Enable", False) is True
 
     def _async_notify_new_devices(self) -> None:
@@ -913,9 +958,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
         """Read DHCP configuration once for both Home and Guest lease queries."""
         if self.model == 5656:
             return {}
-        return (
-            await self._make_request(self.api.dhcp.async_get_dhcp_pool)
-        ).get("status") or {}
+        return (await self._make_request(self.api.dhcp.async_get_dhcp_pool)).get(
+            "status"
+        ) or {}
 
     async def async_get_dhcp_leases(
         self, domain: str = "default", *, pools: dict[str, Any] | None = None
@@ -941,7 +986,9 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def async_get_results(self) -> dict[str, Any]:
         results = {}
-        data = (await self._make_request(self.api.homelan.async_get_interface)).get("status", {})
+        data = (await self._make_request(self.api.homelan.async_get_interface)).get(
+            "status", {}
+        )
         interfaces = {
             item["FriendlyName"]: item
             for item in data.values()
@@ -1000,5 +1047,6 @@ class LiveboxDataUpdateCoordinator(DataUpdateCoordinator):
     @property
     def signal_wan_access_new(self) -> str:
         return f"{DOMAIN}-{self.unique_id}-wan-accessnew"
+
 
 # HA-LOGS LIVEBOX L2.17B — autonomous Internet control metadata enabled.

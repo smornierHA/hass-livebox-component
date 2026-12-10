@@ -457,21 +457,111 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
         entity_registry_enabled_default=False,
     ),
     # HA-LOGS LIVEBOX L1 — bounded aggregate client sensors.
-    LiveboxSensorEntityDescription(key="clients_online", name="Clients online", value_fn=lambda x: find_item(x, "client_summary.online", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="wifi_clients", name="Wi-Fi clients", value_fn=lambda x: find_item(x, "client_summary.wifi", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="ethernet_clients", name="Ethernet clients", value_fn=lambda x: find_item(x, "client_summary.ethernet", 0), state_class=SensorStateClass.TOTAL),
-    # HA-LOGS LIVEBOX L2.1 — keep guest identities raw/bounded without per-client entities.
-    LiveboxSensorEntityDescription(key="guest_clients", name="Guest clients", value_fn=lambda x: find_item(x, "client_summary.guest", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "client_summary.guest_clients", [])}),
-    LiveboxSensorEntityDescription(key="known_clients", name="Known clients", value_fn=lambda x: find_item(x, "client_summary.known", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="unknown_clients", name="Unknown clients", value_fn=lambda x: find_item(x, "client_summary.unknown", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "client_summary.unknown_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="clients_online",
+        name="Clients online",
+        value_fn=lambda x: find_item(x, "client_summary.online", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="wifi_clients",
+        name="Wi-Fi clients",
+        value_fn=lambda x: find_item(x, "client_summary.wifi", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="ethernet_clients",
+        name="Ethernet clients",
+        value_fn=lambda x: find_item(x, "client_summary.ethernet", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    # HA-LOGS LIVEBOX L2.1 — keep guest identities raw/bounded without per-client
+    # entities.
+    LiveboxSensorEntityDescription(
+        key="guest_clients",
+        name="Guest clients",
+        value_fn=lambda x: find_item(x, "client_summary.guest", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"clients": lambda x: find_item(x, "client_summary.guest_clients", [])},
+    ),
+    LiveboxSensorEntityDescription(
+        key="known_clients",
+        name="Known clients",
+        value_fn=lambda x: find_item(x, "client_summary.known", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="unknown_clients",
+        name="Unknown clients",
+        value_fn=lambda x: find_item(x, "client_summary.unknown", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"clients": lambda x: find_item(x, "client_summary.unknown_clients", [])},
+    ),
     # HA-LOGS LIVEBOX L2.4 — router memory inventory, still aggregate-only.
-    LiveboxSensorEntityDescription(key="inventory_clients", name="Inventory clients", value_fn=lambda x: find_item(x, "inventory_summary.total", 0), state_class=SensorStateClass.TOTAL, attrs={"macs": lambda x: find_item(x, "inventory_summary.macs", [])}),
-    LiveboxSensorEntityDescription(key="inventory_unwhitelisted_clients", name="Inventory unwhitelisted clients", value_fn=lambda x: find_item(x, "inventory_summary.unwhitelisted", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "inventory_summary.unwhitelisted_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="inventory_clients",
+        name="Inventory clients",
+        value_fn=lambda x: find_item(x, "inventory_summary.total", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"macs": lambda x: find_item(x, "inventory_summary.macs", [])},
+    ),
+    LiveboxSensorEntityDescription(
+        key="inventory_unwhitelisted_clients",
+        name="Inventory unwhitelisted clients",
+        value_fn=lambda x: find_item(x, "inventory_summary.unwhitelisted", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "inventory_summary.unwhitelisted_clients", []
+            )
+        },
+    ),
     # HA-LOGS LIVEBOX L2.5 — DHCP static reservations define validated main network.
-    LiveboxSensorEntityDescription(key="dhcp_static_clients", name="DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.total", 0), state_class=SensorStateClass.TOTAL, attrs={"macs": lambda x: find_item(x, "dhcp_static_summary.macs", []), "reservations": lambda x: find_item(x, "dhcp_static_summary.reservations", {})}),
-    LiveboxSensorEntityDescription(key="dhcp_static_unwhitelisted_clients", name="DHCP static unwhitelisted clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.static_only", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.static_only_clients", [])}),
-    LiveboxSensorEntityDescription(key="whitelist_without_dhcp_static_clients", name="Whitelist without DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.whitelist_only", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.whitelist_only_clients", [])}),
-    LiveboxSensorEntityDescription(key="inventory_outside_dhcp_static_clients", name="Inventory outside DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.memory_outside_static", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.memory_outside_static_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="dhcp_static_clients",
+        name="DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.total", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "macs": lambda x: find_item(x, "dhcp_static_summary.macs", []),
+            "reservations": lambda x: find_item(
+                x, "dhcp_static_summary.reservations", {}
+            ),
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="dhcp_static_unwhitelisted_clients",
+        name="DHCP static unwhitelisted clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.static_only", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.static_only_clients", []
+            )
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="whitelist_without_dhcp_static_clients",
+        name="Whitelist without DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.whitelist_only", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.whitelist_only_clients", []
+            )
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="inventory_outside_dhcp_static_clients",
+        name="Inventory outside DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.memory_outside_static", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.memory_outside_static_clients", []
+            )
+        },
+    ),
     LiveboxSensorEntityDescription(
         key="uptime",
         name="Uptime",

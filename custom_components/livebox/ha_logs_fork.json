@@ -76,10 +76,14 @@
       {
         "sha": "3bbaf5af9eb85c44c244489ea43614ad43ecf0e0",
         "purpose": "Convert interface bit counts to megabits per second"
+      },
+      {
+        "sha": "0fcf5aaa9de45e150ba981774feaa55e8ffd5bbb",
+        "purpose": "Update client-to-repeater links without unpacking DeviceInfo"
       }
     ],
-    "reviewed_release": "3.0.2",
-    "reviewed_commit": "1bc01f39eb6429587e487e16333defdc0471ca77"
+    "reviewed_release": "3.0.3",
+    "reviewed_commit": "f1cc566a1d39a399f84d56a822bd3e313ca6a5e4"
   },
   "direct_upstream_hacs_update_allowed": false,
   "runtime_domain": "livebox",
@@ -109,11 +113,7 @@
     "translations/nb.json"
   ],
   "validation_contract": {
-    "canonical_catalog_sources": [
-      "inventory",
-      "static_home",
-      "static_guest"
-    ],
+    "canonical_catalog_sources": ["inventory", "static_home", "static_guest"],
     "ha_name_is_authoritative": true,
     "purge_requires_all_sources_fresh": true,
     "wan_switch_requires_inventory_support": true,
@@ -121,10 +121,7 @@
   },
   "development_tooling": {
     "source_commit": "ff5e44501618994f20492bdab0ec80bbc4467e3c",
-    "files": [
-      "pyproject.toml",
-      "uv.lock"
-    ],
+    "files": ["pyproject.toml", "uv.lock"],
     "purpose": "Python 3.14 CI/test dependency refresh only; no upstream runtime code merged"
   }
 }

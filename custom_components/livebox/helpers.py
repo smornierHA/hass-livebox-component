@@ -4,10 +4,10 @@ import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
-
 
 # HA-LOGS L2.17C: router/integration-generated defaults are not durable identity.
 # Explicit HA registry names remain authoritative, but a current useful Livebox
@@ -47,8 +47,19 @@ def _is_meaningful_client_name(value: Any) -> bool:
     return _GENERIC_CLIENT_NAME.fullmatch(name) is None
 
 
+def get_client_tracker_entry(
+    registry: er.EntityRegistry, entry_id: str, mac: str
+) -> er.RegistryEntry | None:
+    """Find a MAC-based tracker only if it belongs to this router."""
+    entity_id = registry.async_get_entity_id("device_tracker", DOMAIN, mac)
+    if entity_id is None:
+        return None
+    entry = registry.async_get(entity_id)
+    return entry if entry is not None and entry.config_entry_id == entry_id else None
+
+
 def get_stable_client_name(
-    hass: HomeAssistant, mac: str, livebox_name: Any = None
+    hass: HomeAssistant, entry_id: str, mac: str, livebox_name: Any = None
 ) -> str:
     """Resolve HA-authoritative client identity with a safe initializer.
 
@@ -64,15 +75,10 @@ def get_stable_client_name(
     overwriting a real HA user rename.
     """
     mac = str(mac or "").strip().upper()
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-
-    entity_entry = None
-    entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-    if entity_id:
-        entity_entry = entity_registry.async_get(entity_id)
-
-    device_entry = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+    entity_entry = get_client_tracker_entry(er.async_get(hass), entry_id, mac)
+    device_entry = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, mac), entry_id
+    )
 
     # Explicit Home Assistant user choices are absolute authority.
     if entity_entry and _clean_client_name(entity_entry.name):

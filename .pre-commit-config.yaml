@@ -15,7 +15,14 @@ repos:
           - --ignore-words-list=hass
           - --skip="./.*,*.csv,*.json"
           - --quiet-level=2
-        exclude: ^uv\.lock$
+        # These Markdown files are written in French; codespell uses English.
+        exclude: |-
+          (?x)^(
+            uv\.lock |
+            README\.md |
+            docs/validation-ha-2026\.9\.1\.md |
+            custom_components/livebox/HA_LOGS_FORK\.md
+          )$
         exclude_types: [csv, json]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
