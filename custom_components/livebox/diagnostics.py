@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from ipaddress import ip_address
 from time import time
 from typing import Any
 
@@ -10,9 +12,19 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_KNOWN_CLIENTS, CONF_MANAGED_CLIENTS
+
 TO_REDACT = {
+    CONF_KNOWN_CLIENTS,
+    CONF_MANAGED_CLIENTS,
+    "2.4GHz-Guest_SSID",
+    "2.4GHz-Private_SSID",
+    "5GHz-Guest_SSID",
+    "5GHz-Private_SSID",
+    "accessURL",
     "address",
     "Address",
+    "alias",
     "api_key",
     "AuthenticationInformation",
     "BaseMAC",
@@ -21,8 +33,10 @@ TO_REDACT = {
     "callOrigin",
     "city",
     "ClientID",
+    "CommonName",
     "ConnectionIPv4Address",
     "ConnectionIPv6Address",
+    "ControlURL",
     "country",
     "date",
     "dateOfBirth",
@@ -34,21 +48,29 @@ TO_REDACT = {
     "DHCPv4ServerMaxAddress",
     "DHCPv4ServerMinAddress",
     "DHCPv4ServerNetmask",
+    "DeviceName",
     "Dst",
     "DUID",
     "email",
+    "EventSubURL",
     "ExternalIPAddress",
     "firstName",
     "FirstName",
+    "friendly_name",
+    "friendlyname",
+    "FriendlyName",
     "Gateway",
     "host",
     "hostname",
     "Id",
     "imei",
+    "ip",
     "ip4_addr",
     "ip6_addr",
+    "IP Address",
     "IPAddress",
     "IPRouters",
+    "IPv4Address",
     "IPv6Address",
     "IPv6DelegatedPrefix",
     "Key",
@@ -57,51 +79,106 @@ TO_REDACT = {
     "LastName",
     "lat",
     "latitude",
+    "LeasePath",
+    "linux_user",
     "LLAddress",
+    "LocalIPAddress",
     "lon",
     "longitude",
+    "mac",
+    "macs",
+    "Mac Address",
     "MacAddress",
     "MACAddress",
     "MACADDRESS",
+    "MACFilterAddressList",
     "MACVendor",
+    "ManagementURL",
+    "Master",
     "MaxAddress",
     "MinAddress",
     "MobilePhoneNumber",
+    "name",
+    "Name",
     "Netmask",
     "nickname",
     "Owner",
     "password",
+    "Password",
+    "Peer",
     "phone_number",
     "phone",
     "PhysAddress",
     "placeOfBirth",
+    "PresentationURL",
     "PreSharedKey",
     "ProvisioningCode",
     "RadiusSecret",
     "RadiusServerIPAddr",
+    "RemoteIPAddress",
     "RemoteGateway",
     "remoteName",
     "remoteNumber",
+    "R0KHKey",
     "SAEPassphrase",
+    "SCPDURL",
     "SelfPIN",
     "serial",
     "SerialNumber",
+    "ServerHostName",
+    "ServerURL",
     "SourceMACAddress",
     "SSID",
     "ssid",
+    "Ssid",
+    "startTime",
+    "SSLPrivateKey",
+    "SSLPrivateKeyPassword",
     "SubnetMask",
     "system_serial",
     "terminal",
+    "topology_repeaters",
+    "TR064ServiceURL",
     "trunkLineNumber",
     "UniqueID",
     "username",
     "Username",
+    "users",
     "UUID",
     "VLANID",
+    "WAN Ip",
     "WEPKey",
 }
 
+_MAC_ADDRESS = re.compile(r"[0-9a-f]{2}([:-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}", re.I)
 _LOGGER = logging.getLogger(__name__)
+
+
+def _redact_network_addresses(value: Any, aliases: dict[str, str]) -> Any:
+    """Protect addresses used as mapping keys while retaining relationships."""
+    if isinstance(value, dict):
+        return {
+            _redact_network_addresses(key, aliases): _redact_network_addresses(
+                item, aliases
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, set, tuple)):
+        return [_redact_network_addresses(item, aliases) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    if _MAC_ADDRESS.fullmatch(value):
+        address = value.upper().replace("-", ":")
+    elif ":" in value or "." in value:
+        try:
+            address = str(ip_address(value))
+        except ValueError:
+            return value
+    else:
+        return value
+
+    return aliases.setdefault(address, f"**REDACTED_ADDRESS_{len(aliases) + 1}**")
 
 
 async def async_get_config_entry_diagnostics(
@@ -109,17 +186,6 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     coordinator = entry.runtime_data
-
-    # Only dump devices with a MAC address
-    params = {
-        "expression": {
-            "wifi": 'wifi && (edev || hnid) and .PhysAddress!=""',
-            "eth": 'eth && (edev || hnid) and .PhysAddress!=""',
-        }
-    }
-
-    end_time = int(time())
-    start_time = end_time - 60
 
     api_methods = [
         coordinator.api.async_get_permissions,
@@ -189,7 +255,6 @@ async def async_get_config_entry_diagnostics(
         coordinator.api.nmc.async_get_lan_ip,
         coordinator.api.nmc.async_get_wanmodelist,
         coordinator.api.nmc.async_get_wan_status,
-        coordinator.api.nmc.async_update_versioninfo,
         coordinator.api.nmc.async_get_network,
         coordinator.api.nmc.async_get_iptv_status,
         coordinator.api.nmc.async_get_iptv_config,
@@ -226,34 +291,24 @@ async def async_get_config_entry_diagnostics(
             ],
         ),
         coordinator.api.topologydiagnostics.async_get_topodiags,
-        (
-            coordinator.api.topologydiagnostics.async_set_topodiags_build,
-            [
-                {
-                    "Timeout": 30,
-                    "LLTDIcon": False,
-                    "SendXmlFile": False,
-                }
-            ],
-        ),
     ]
 
     _LOGGER.debug("Start building diagnostics data...")
     start_time = time()
     api_raw: dict[str, Any] = {}
     for api_method in api_methods:
-        params = None
+        call_args: list[Any] = []
         qualified_name = "unknown"
         try:
             if isinstance(api_method, tuple):
-                api_method, params = api_method
-                str_p = "_".join(str(e) for e in params)
+                api_method, call_args = api_method
+                str_p = "_".join(str(e) for e in call_args)
                 qualified_name = f"{api_method.__qualname__}::{str_p}"
             else:
                 qualified_name = api_method.__qualname__
 
             _LOGGER.debug("Call API %s method...", qualified_name)
-            result = await api_method(*params) if params else await api_method()
+            result = await api_method(*call_args)
             api_raw[qualified_name] = (
                 result
                 if isinstance(result, (dict, list, set, float, int, str, tuple))
@@ -265,22 +320,29 @@ async def async_get_config_entry_diagnostics(
                 )
             )
         except Exception as err:  # pylint: disable=broad-exception-caught
-            api_raw[qualified_name] = f"Exception: {err}"
+            api_raw[qualified_name] = f"Exception: {type(err).__name__}"
     _LOGGER.debug("Diagnostics data built in %0.1fs", time() - start_time)
 
     lucky_address = api_raw.get("NeMo.async_lucky_addr_address::lan", {})
     if isinstance(lucky_address, dict) and lucky_address.get("status"):
-        lucky_address["status"] = "**REDACTED**"
+        api_raw["NeMo.async_lucky_addr_address::lan"] = {
+            **lucky_address,
+            "status": "**REDACTED**",
+        }
 
     lucky_address = api_raw.get("NeMo.async_lucky_addr_address::data", {})
     if isinstance(lucky_address, dict) and lucky_address.get("status"):
-        lucky_address["status"] = "**REDACTED**"
+        api_raw["NeMo.async_lucky_addr_address::data"] = {
+            **lucky_address,
+            "status": "**REDACTED**",
+        }
 
-    return {
+    result = {
         "entry": {
-            "data": async_redact_data(entry.data, TO_REDACT),
-            "options": async_redact_data(entry.options, TO_REDACT),
+            "data": dict(entry.data),
+            "options": dict(entry.options),
         },
-        "data": async_redact_data(coordinator.data, TO_REDACT),
-        "api_raw": async_redact_data(api_raw, TO_REDACT),
+        "data": coordinator.data,
+        "api_raw": api_raw,
     }
+    return async_redact_data(_redact_network_addresses(result, {}), TO_REDACT)

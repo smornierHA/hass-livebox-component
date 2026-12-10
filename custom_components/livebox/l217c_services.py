@@ -16,10 +16,12 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, SupportsResponse
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
 from .coordinator import LiveboxDataUpdateCoordinator
+from .helpers import get_client_tracker_entry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -137,7 +139,8 @@ def _reservation_domain(record: dict[str, Any] | None) -> str | None:
 def _connected_domain(record: dict[str, Any]) -> str:
     if record.get("active") is not True:
         raise vol.Invalid(
-            f"Client {record.get('mac')} is not currently connected; refusing static lease creation"
+            f"Client {record.get('mac')} is not currently connected; refusing static "
+            f"lease creation"
         )
     network_type = str(record.get("network_type") or "").strip().lower()
     if network_type == "guest_wifi":
@@ -145,7 +148,8 @@ def _connected_domain(record: dict[str, Any]) -> str:
     if network_type in {"wifi", "wired"}:
         return "default"
     raise vol.Invalid(
-        f"Client {record.get('mac')} active network {network_type!r} cannot be mapped safely to Home/Guest DHCP"
+        f"Client {record.get('mac')} active network {network_type!r} cannot be mapped "
+        f"safely to Home/Guest DHCP"
     )
 
 
@@ -159,7 +163,9 @@ def _private_ipv4(value: Any) -> str:
     return str(parsed)
 
 
-async def _dhcp_post(coordinator, domain: str, action: str, payload: dict[str, Any]) -> Any:
+async def _dhcp_post(
+    coordinator, domain: str, action: str, payload: dict[str, Any]
+) -> Any:
     auth = getattr(coordinator.api.dhcp, "_auth", None)
     post = getattr(auth, "post", None) if auth is not None else None
     if not callable(post):
@@ -179,12 +185,13 @@ def _useful_registry_name(value: Any, mac: str) -> str:
     return text
 
 
-def _ha_authoritative_name(hass: HomeAssistant, mac: str, record: dict[str, Any]) -> str:
-    entity_registry = er.async_get(hass)
-    device_registry = dr.async_get(hass)
-    entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-    entity_entry = entity_registry.async_get(entity_id) if entity_id else None
-    device_entry = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+def _ha_authoritative_name(
+    hass: HomeAssistant, entry_id: str, mac: str, record: dict[str, Any]
+) -> str:
+    entity_entry = get_client_tracker_entry(er.async_get(hass), entry_id, mac)
+    device_entry = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, mac), entry_id
+    )
 
     # Explicit HA user choices first, then the stable integration/device identity
     # that was initialized when L2.17C reclaimed the MAC. Current Livebox naming is
@@ -195,7 +202,7 @@ def _ha_authoritative_name(hass: HomeAssistant, mac: str, record: dict[str, Any]
         device_entry.name if device_entry else None,
         entity_entry.original_name if entity_entry else None,
     ]
-    state = hass.states.get(entity_id) if entity_id else None
+    state = hass.states.get(entity_entry.entity_id) if entity_entry else None
     if state is not None:
         candidates.append(state.attributes.get("friendly_name"))
 
@@ -236,10 +243,13 @@ async def async_register_l217c_services(
         catalog = await _fresh_catalog(active)
         record = catalog.get(mac)
         if not isinstance(record, dict):
-            raise vol.Invalid(f"Client {mac} is not present in the canonical Livebox catalog")
+            raise vol.Invalid(
+                f"Client {mac} is not present in the canonical Livebox catalog"
+            )
         if record.get("inventory_present") is not True:
             raise vol.Invalid(
-                f"Client {mac} has no Livebox Devices inventory object; refusing lease creation"
+                f"Client {mac} has no Livebox Devices inventory object; refusing lease "
+                f"creation"
             )
 
         target_domain = _connected_domain(record)
@@ -247,7 +257,8 @@ async def async_register_l217c_services(
         current_domain = _reservation_domain(record)
         if current_domain == "ambiguous":
             raise vol.Invalid(
-                f"Client {mac} appears reserved in both Home and Guest; refusing ambiguous write"
+                f"Client {mac} appears reserved in both Home and Guest; refusing "
+                f"ambiguous write"
             )
 
         if current_domain:
@@ -255,13 +266,17 @@ async def async_register_l217c_services(
             existing_ip = str((existing or {}).get("ip") or "").strip()
             if current_domain != target_domain:
                 raise vol.Invalid(
-                    f"Client {mac} is connected on {'Guest' if target_domain == 'guest' else 'Home'} "
-                    f"but already has a {'Guest' if current_domain == 'guest' else 'Home'} reservation. "
-                    "Refusing implicit migration; remove the old reservation explicitly first."
+                    f"Client {mac} is connected on "
+                    f"{'Guest' if target_domain == 'guest' else 'Home'} "
+                    f"but already has a "
+                    f"{'Guest' if current_domain == 'guest' else 'Home'} reservation. "
+                    "Refusing implicit migration; remove the old reservation "
+                    "explicitly first."
                 )
             if existing_ip and existing_ip != ip:
                 raise vol.Invalid(
-                    f"Client {mac} already has static IP {existing_ip}; refusing destructive move to {ip}"
+                    f"Client {mac} already has static IP {existing_ip}; refusing "
+                    f"destructive move to {ip}"
                 )
             return {
                 "mac": mac,
@@ -322,7 +337,8 @@ async def async_register_l217c_services(
                 break
         if not verified:
             raise RuntimeError(
-                f"Static reservation {mac} -> {ip} in {target_domain} could not be verified"
+                f"Static reservation {mac} -> {ip} in {target_domain} could not be "
+                f"verified"
             )
         response.update({"created": True, "verified": True})
         return response
@@ -338,7 +354,8 @@ async def async_register_l217c_services(
 
         if current_domain == "ambiguous":
             raise vol.Invalid(
-                f"Client {mac} has Home and Guest reservations; refusing ambiguous deletion"
+                f"Client {mac} has Home and Guest reservations; refusing ambiguous "
+                f"deletion"
             )
         if current_domain is None:
             return {
@@ -385,7 +402,8 @@ async def async_register_l217c_services(
                 break
         if not verified:
             raise RuntimeError(
-                f"Static reservation for {mac} in {current_domain} could not be verified as deleted"
+                f"Static reservation for {mac} in {current_domain} could not be "
+                f"verified as deleted"
             )
         response.update({"deleted": True, "verified": True})
         return response
@@ -398,9 +416,11 @@ async def async_register_l217c_services(
         catalog = await _fresh_catalog(active)
         record = catalog.get(mac)
         if not isinstance(record, dict):
-            raise vol.Invalid(f"Client {mac} is not present in the canonical Livebox catalog")
-        entity_registry = er.async_get(hass)
-        entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
+            raise vol.Invalid(
+                f"Client {mac} is not present in the canonical Livebox catalog"
+            )
+        tracker = get_client_tracker_entry(er.async_get(hass), entry_id, mac)
+        entity_id = tracker.entity_id if tracker else None
         state = hass.states.get(entity_id) if entity_id else None
         return {
             "mac": mac,
@@ -425,17 +445,23 @@ async def async_register_l217c_services(
         async with name_lock:
             catalog = await _fresh_catalog(active)
             record = catalog.get(mac)
-            if not isinstance(record, dict) or record.get("inventory_present") is not True:
+            if (
+                not isinstance(record, dict)
+                or record.get("inventory_present") is not True
+            ):
                 raise vol.Invalid(
-                    f"Client {mac} has no current Livebox inventory object; refusing name sync"
+                    f"Client {mac} has no current Livebox inventory object; refusing "
+                    f"name sync"
                 )
-            desired = _ha_authoritative_name(hass, mac, record)
+            desired = _ha_authoritative_name(hass, entry_id, mac, record)
             if not desired:
                 raise vol.Invalid(f"Client {mac} has no stable non-generic HA name")
             if len(desired) > 64:
-                raise vol.Invalid("Home Assistant client name is longer than 64 characters")
+                raise vol.Invalid(
+                    "Home Assistant client name is longer than 64 characters"
+                )
 
-            from .catalog import preferred_livebox_name, get_catalog_record
+            from .catalog import get_catalog_record, preferred_livebox_name
 
             current = preferred_livebox_name(record.get("device"))
             response = {
@@ -453,7 +479,9 @@ async def async_register_l217c_services(
             auth = getattr(active.api.devices, "_auth", None)
             post = getattr(auth, "post", None) if auth is not None else None
             if not callable(post):
-                raise RuntimeError("Authenticated Devices Sysbus transport is unavailable")
+                raise RuntimeError(
+                    "Authenticated Devices Sysbus transport is unavailable"
+                )
             await post(f"Devices.Device.{mac}", "setName", {"name": desired})
             await _strict_name_refresh(active)
             after = get_catalog_record(active, mac)
@@ -461,7 +489,8 @@ async def async_register_l217c_services(
             verified = after_name == desired
             if not verified:
                 raise RuntimeError(
-                    f"Livebox name verification failed for {mac}: {after_name!r} != {desired!r}"
+                    f"Livebox name verification failed for {mac}: {after_name!r} != "
+                    f"{desired!r}"
                 )
             response.update(
                 {
@@ -477,15 +506,18 @@ async def async_register_l217c_services(
         active = _active_coordinator(hass, entry_id)
         async with name_lock:
             catalog = await _fresh_catalog(active)
-            from .catalog import preferred_livebox_name, get_catalog
+            from .catalog import get_catalog, preferred_livebox_name
 
             changes = []
             skipped = []
             for mac, record in sorted(catalog.items()):
-                if not isinstance(record, dict) or record.get("inventory_present") is not True:
+                if (
+                    not isinstance(record, dict)
+                    or record.get("inventory_present") is not True
+                ):
                     skipped.append({"mac": mac, "reason": "no_inventory"})
                     continue
-                desired = _ha_authoritative_name(hass, mac, record)
+                desired = _ha_authoritative_name(hass, entry_id, mac, record)
                 if not desired:
                     skipped.append({"mac": mac, "reason": "no_stable_ha_name"})
                     continue
@@ -503,7 +535,9 @@ async def async_register_l217c_services(
                 "dry_run": dry_run,
                 "catalog_total": len(catalog),
                 "inventory_total": sum(
-                    1 for item in catalog.values() if isinstance(item, dict) and item.get("inventory_present") is True
+                    1
+                    for item in catalog.values()
+                    if isinstance(item, dict) and item.get("inventory_present") is True
                 ),
                 "eligible": len(catalog) - len(skipped),
                 "changes_needed": len(changes),
@@ -521,7 +555,9 @@ async def async_register_l217c_services(
             auth = getattr(active.api.devices, "_auth", None)
             post = getattr(auth, "post", None) if auth is not None else None
             if not callable(post):
-                raise RuntimeError("Authenticated Devices Sysbus transport is unavailable")
+                raise RuntimeError(
+                    "Authenticated Devices Sysbus transport is unavailable"
+                )
 
             write_errors = []
             written = []
@@ -546,7 +582,11 @@ async def async_register_l217c_services(
             failures = []
             for change in written:
                 record = refreshed.get(change["mac"], {})
-                actual = preferred_livebox_name(record.get("device")) if isinstance(record, dict) else ""
+                actual = (
+                    preferred_livebox_name(record.get("device"))
+                    if isinstance(record, dict)
+                    else ""
+                )
                 if actual == change["ha_name"]:
                     report["verified"] += 1
                 else:
@@ -577,11 +617,17 @@ async def async_register_l217c_services(
             if entity.platform != DOMAIN:
                 continue
             if entity.domain == "device_tracker":
-                normalized = LiveboxDataUpdateCoordinator.normalize_mac(entity.unique_id)
+                normalized = LiveboxDataUpdateCoordinator.normalize_mac(
+                    entity.unique_id
+                )
                 if _MAC_RE.fullmatch(normalized):
                     tracker_by_mac[normalized] = entity
-            elif entity.domain == "switch" and str(entity.unique_id or "").endswith("_wan_access"):
-                match = re.search(r"([0-9A-F]{2}(?::[0-9A-F]{2}){5})", str(entity.unique_id).upper())
+            elif entity.domain == "switch" and str(entity.unique_id or "").endswith(
+                "_wan_access"
+            ):
+                match = re.search(
+                    r"([0-9A-F]{2}(?::[0-9A-F]{2}){5})", str(entity.unique_id).upper()
+                )
                 if match:
                     wan_by_mac.setdefault(match.group(1), []).append(entity.entity_id)
 
@@ -592,20 +638,28 @@ async def async_register_l217c_services(
         for mac in sorted(catalog_macs & registry_macs):
             entity = tracker_by_mac[mac]
             state = hass.states.get(entity.entity_id)
-            if state is None or state.state == "unavailable" or state.attributes.get("restored") is True:
+            if (
+                state is None
+                or state.state == "unavailable"
+                or state.attributes.get("restored") is True
+            ):
                 reactivate.append(
                     {
                         "mac": mac,
                         "entity_id": entity.entity_id,
                         "state": state.state if state else None,
-                        "restored": bool(state and state.attributes.get("restored") is True),
+                        "restored": bool(
+                            state and state.attributes.get("restored") is True
+                        ),
                     }
                 )
 
         stale = []
         for mac in stale_macs:
             tracker = tracker_by_mac[mac]
-            device = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, mac), entry_id
+            )
             stale.append(
                 {
                     "mac": mac,
@@ -623,9 +677,15 @@ async def async_register_l217c_services(
         health = _source_health(active)
         return {
             "catalog_count": len(catalog_macs),
-            "inventory_count": sum(1 for item in catalog.values() if item.get("inventory_present")),
-            "static_home_count": sum(1 for item in catalog.values() if item.get("static_home")),
-            "static_guest_count": sum(1 for item in catalog.values() if item.get("static_guest")),
+            "inventory_count": sum(
+                1 for item in catalog.values() if item.get("inventory_present")
+            ),
+            "static_home_count": sum(
+                1 for item in catalog.values() if item.get("static_home")
+            ),
+            "static_guest_count": sum(
+                1 for item in catalog.values() if item.get("static_guest")
+            ),
             "registry_tracker_count": len(registry_macs),
             "missing_tracker_count": len(missing_macs),
             "missing_trackers": missing_macs,
@@ -645,12 +705,37 @@ async def async_register_l217c_services(
         }
 
     registrations = (
-        ("create_client_lease", create_client_lease, _LEASE_SCHEMA, SupportsResponse.OPTIONAL),
-        ("remove_static_lease", remove_static_lease, _LEASE_SCHEMA, SupportsResponse.OPTIONAL),
+        (
+            "create_client_lease",
+            create_client_lease,
+            _LEASE_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (
+            "remove_static_lease",
+            remove_static_lease,
+            _LEASE_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
         ("manage_client", manage_client, _MAC_SCHEMA, SupportsResponse.OPTIONAL),
-        ("sync_client_name", sync_client_name, _SYNC_NAME_SCHEMA, SupportsResponse.OPTIONAL),
-        ("sync_client_names", sync_client_names, _SYNC_NAMES_SCHEMA, SupportsResponse.OPTIONAL),
-        ("reconciliation_preview", reconciliation_preview, _PREVIEW_SCHEMA, SupportsResponse.OPTIONAL),
+        (
+            "sync_client_name",
+            sync_client_name,
+            _SYNC_NAME_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (
+            "sync_client_names",
+            sync_client_names,
+            _SYNC_NAMES_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
+        (
+            "reconciliation_preview",
+            reconciliation_preview,
+            _PREVIEW_SCHEMA,
+            SupportsResponse.OPTIONAL,
+        ),
     )
     for service, handler, schema, response in registrations:
         if not hass.services.has_service(DOMAIN, service):

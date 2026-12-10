@@ -11,6 +11,38 @@
           "use_tls": "Use TSL",
           "verify_ssl": "SSL/TLS"
         }
+      },
+      "reconfigure": {
+        "title": "Konfigurer Liveboxen på nytt",
+        "description": "Oppdater tilkoblingsinnstillingene for Orange Livebox.",
+        "data": {
+          "host": "Vert",
+          "username": "Brukernavn",
+          "password": "Passord",
+          "port": "Port",
+          "use_tls": "Bruk TLS",
+          "verify_tls": "Bekreft TLS-sertifikat"
+        },
+        "data_description": {
+          "host": "IP-adresse eller vertsnavn for Liveboxen, vanligvis 192.168.1.1.",
+          "username": "Administratorkontoen på Liveboxen, vanligvis admin.",
+          "password": "Administratorpassordet, som standard trykt på etiketten til Liveboxen.",
+          "port": "Porten til webgrensesnittet på Liveboxen (80 for HTTP, 443 for HTTPS).",
+          "use_tls": "Koble til Liveboxen over HTTPS.",
+          "verify_tls": "Kontroller sertifikatet fra Liveboxen. Slå av ved selvsignert sertifikat."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Autentiser på nytt",
+        "description": "Liveboxen {name} avviste påloggingsinformasjonen. Angi gjeldende administratorpassord.",
+        "data": {
+          "username": "Brukernavn",
+          "password": "Passord"
+        },
+        "data_description": {
+          "username": "Administratorkontoen på Liveboxen, vanligvis admin.",
+          "password": "Administratorpassordet, som standard trykt på etiketten til Liveboxen."
+        }
       }
     },
     "error": {
@@ -18,6 +50,12 @@
       "insufficient_permission": "Utilstrekkelig tillatelse.",
       "unknown": "Det oppstod en ukjent feil",
       "cannot_connect": "Kan ikke koble til liveboxen"
+    },
+    "abort": {
+      "already_configured": "Denne Liveboxen er allerede konfigurert.",
+      "reconfigure_successful": "Rekonfigureringen var vellykket.",
+      "unique_id_mismatch": "De nye innstillingene peker til en annen Livebox.",
+      "reauth_successful": "Reautentiseringen var vellykket."
     }
   },
   "options": {

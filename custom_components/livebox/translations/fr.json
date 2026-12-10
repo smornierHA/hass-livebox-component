@@ -11,6 +11,38 @@
           "use_tls": "Utiliser SSL/TLS",
           "verify_tls": "Verify SSL/TLS"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigurer votre Livebox",
+        "description": "Modifiez les paramètres de connexion de votre Livebox Orange.",
+        "data": {
+          "host": "Hôte",
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe",
+          "port": "Port",
+          "use_tls": "Utiliser TLS",
+          "verify_tls": "Vérifier le certificat TLS"
+        },
+        "data_description": {
+          "host": "Adresse IP ou nom d'hôte de la Livebox, généralement 192.168.1.1.",
+          "username": "Compte administrateur de la Livebox, généralement admin.",
+          "password": "Mot de passe administrateur, imprimé par défaut sur l'étiquette de la Livebox.",
+          "port": "Port de l'interface web de la Livebox (80 en HTTP, 443 en HTTPS).",
+          "use_tls": "Se connecter à la Livebox en HTTPS.",
+          "verify_tls": "Vérifier le certificat présenté par la Livebox. À désactiver pour un certificat auto-signé."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Nouvelle authentification",
+        "description": "La Livebox {name} a refusé les identifiants. Saisissez le mot de passe administrateur actuel.",
+        "data": {
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe"
+        },
+        "data_description": {
+          "username": "Compte administrateur de la Livebox, généralement admin.",
+          "password": "Mot de passe administrateur, imprimé par défaut sur l'étiquette de la Livebox."
+        }
       }
     },
     "error": {
@@ -18,6 +50,12 @@
       "insufficient_permission": "Permission insuffisante.",
       "unknown": "Erreur inconnue.",
       "cannot_connect": "Impossible de se connecter à la Livebox."
+    },
+    "abort": {
+      "already_configured": "Cette Livebox est déjà configurée.",
+      "reconfigure_successful": "La reconfiguration a réussi.",
+      "unique_id_mismatch": "Les nouveaux paramètres désignent une autre Livebox.",
+      "reauth_successful": "La nouvelle authentification a réussi."
     }
   },
   "options": {

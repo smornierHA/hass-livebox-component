@@ -9,6 +9,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_HOME, STATE_NOT_HOME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -23,6 +24,8 @@ from custom_components.livebox.device_tracker import (
     async_add_new_tracked_entities,
 )
 
+from .const import PC_408_MAC
+
 
 @pytest.mark.parametrize("AIOSysbus", ["7"], indirect=True)
 async def test_device_tracker(
@@ -34,7 +37,11 @@ async def test_device_tracker(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    state = hass.states.get("device_tracker.pc_408")
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "device_tracker", DOMAIN, PC_408_MAC
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_HOME
     assert state.attributes.get("ip") == "10.1.2.3"
@@ -46,11 +53,16 @@ async def test_device_tracker(
     assert "signal_noise_ratio" not in state.attributes
     assert "avg_signal_strength_by_chain" not in state.attributes
     assert "link_bandwidth" not in state.attributes
-    assert "signal_strength" not in state.attributes
+    assert state.attributes.get("signal_strength") == -27
 
     # Disable device PC-408
-    AIOSysbus.__devices["status"][69]["Active"] = False
-    AIOSysbus.__devices["status"][69]["IPAddress"] = None
+    device = next(
+        device
+        for device in AIOSysbus.__devices["status"]
+        if device["Key"] == PC_408_MAC
+    )
+    device["Active"] = False
+    device["IPAddress"] = None
     with (
         patch("custom_components.livebox.device_tracker.datetime") as mock_datetime,
     ):
@@ -62,7 +74,7 @@ async def test_device_tracker(
         await coordinator.async_request_refresh()
         await hass.async_block_till_done()
 
-        state = hass.states.get("device_tracker.pc_408")
+        state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_NOT_HOME
         assert state.attributes.get("ip") is None
@@ -103,7 +115,50 @@ async def test_device_tracker_new_device(
     assert state is not None
 
 
-async def test_device_tracker_adds_repeaters_before_clients() -> None:
+async def test_tracker_default_preserves_user_disabled_choice(
+    hass: HomeAssistant, config_entry: ConfigEntry, AIOSysbus: MagicMock
+) -> None:
+    """Track a new catalog client and leave the user's disabled tracker alone."""
+    disabled_mac = "02:00:00:00:04:09"
+    AIOSysbus.__devices["status"].append(
+        {
+            "Key": disabled_mac,
+            "PhysAddress": disabled_mac,
+            "Name": "User disabled client",
+            "IPAddress": "192.168.10.49",
+            "Active": True,
+            "Tags": "lan edev mac wifi",
+        }
+    )
+    registry = er.async_get(hass)
+    disabled = registry.async_get_or_create(
+        "device_tracker",
+        DOMAIN,
+        disabled_mac,
+        config_entry=config_entry,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    new_id = registry.async_get_entity_id("device_tracker", DOMAIN, PC_408_MAC)
+    assert new_id is not None
+    new_entry = registry.async_get(new_id)
+    assert new_entry is not None
+    assert new_entry.disabled_by is None
+    state = hass.states.get(new_id)
+    assert state is not None
+    assert state.state == STATE_HOME
+    disabled_entry = registry.async_get(disabled.entity_id)
+    assert disabled_entry is not None
+    assert disabled_entry.disabled_by == er.RegistryEntryDisabler.USER
+    assert hass.states.get(disabled.entity_id) is None
+
+
+async def test_device_tracker_adds_repeaters_before_clients(
+    hass: HomeAssistant,
+) -> None:
     """Create repeater entities before their children and set via_device."""
 
     def _get_parent_device_identifier(device_key: str | None) -> tuple[str, str]:
@@ -114,8 +169,10 @@ async def test_device_tracker_adds_repeaters_before_clients() -> None:
     coordinator = cast(
         LiveboxDataUpdateCoordinator,
         SimpleNamespace(
+            normalize_mac=LiveboxDataUpdateCoordinator.normalize_mac,
             unique_id="LIVEBOX-1",
             config_entry=SimpleNamespace(
+                entry_id="tracker-order-fixture",
                 data={"host": "192.168.1.1", "port": 80},
                 options={},
             ),
@@ -145,6 +202,9 @@ async def test_device_tracker_adds_repeaters_before_clients() -> None:
             },
         ),
     )
+    coordinator.data["canonical_catalog"] = {
+        mac: {"device": device} for mac, device in coordinator.data["devices"].items()
+    }
 
     created = []
 
@@ -153,6 +213,7 @@ async def test_device_tracker_adds_repeaters_before_clients() -> None:
         created.extend(entities)
 
     async_add_new_tracked_entities(
+        hass,
         coordinator,
         cast(AddEntitiesCallback, _add_entities),
         set(),
@@ -175,7 +236,15 @@ def test_device_tracker_adds_associated_wifi_stats() -> None:
     coordinator = cast(
         LiveboxDataUpdateCoordinator,
         SimpleNamespace(
+            normalize_mac=LiveboxDataUpdateCoordinator.normalize_mac,
+            wan_block_state=LiveboxDataUpdateCoordinator.wan_block_state,
             data={
+                "canonical_catalog": {
+                    "AA:BB:CC:DD:EE:FF": {
+                        "inventory_present": True,
+                        "network_type": "wifi",
+                    }
+                },
                 "lan": [
                     {
                         "type": "Wireless",
@@ -192,7 +261,7 @@ def test_device_tracker_adds_associated_wifi_stats() -> None:
                             }
                         },
                     }
-                ]
+                ],
             },
             config_entry=SimpleNamespace(
                 data={"host": "192.168.1.1", "port": 80},
@@ -221,6 +290,8 @@ def test_device_tracker_adds_associated_wifi_stats() -> None:
         coordinator,
         EntityDescription(key="test_device_tracker", name="Test device"),
         device,
+        "Test device",
+        "AA:BB:CC:DD:EE:FF",
     )
 
     attrs = cast(dict[str, Any], entity.extra_state_attributes)
@@ -232,4 +303,4 @@ def test_device_tracker_adds_associated_wifi_stats() -> None:
     assert "rx_bytes" not in attrs
     assert "last_data_downlink_rate" not in attrs
     assert "last_data_uplink_rate" not in attrs
-    assert "signal_strength" not in attrs
+    assert attrs["signal_strength"] == -41

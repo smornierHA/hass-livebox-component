@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Any, cast
 
-from dateutil import parser
 from homeassistant.components.calendar import (
     CalendarEntity,
     CalendarEntityDescription,
@@ -18,6 +16,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import LiveboxConfigEntry
 from .coordinator import LiveboxDataUpdateCoordinator
 from .entity import LiveboxEntity
+
+PARALLEL_UPDATES = 0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,14 +54,13 @@ class LiveboxCallLogCalendar(  # pyrefly: ignore[inconsistent-inheritance]
 
         super().__init__(coordinator, entity_description)
 
-        self._previous_uptime = 0
-        self._calls = {}
-        self._max_call_id = 0
+        self._previous_uptime: int | None = None
+        self._calls: dict[int, CalendarEvent] = {}
 
     @property
-    def event(self) -> CalendarEvent:
+    def event(self) -> CalendarEvent | None:
         """Returns None since there will never be a 'next event'."""
-        return None  # pyrefly: ignore
+        return None
 
     async def async_get_events(
         self,
@@ -69,44 +68,53 @@ class LiveboxCallLogCalendar(  # pyrefly: ignore[inconsistent-inheritance]
         start_date: datetime.datetime,
         end_date: datetime.datetime,
     ) -> list[CalendarEvent]:
-        """Return calls within a datetime range."""
+        """Return calls overlapping the requested range."""
         assert start_date < end_date
 
-        infos = cast(dict[str, Any], self.coordinator.data.get("infos"))
-        current_uptime = infos.get("UpTime") or 0
-        if current_uptime < self._previous_uptime:
-            # Router has reset
-            self._calls = {}
-            self._max_call_id = 0
-            _LOGGER.warning("Livebox has reset, clearing up call log")
-        self._previous_uptime = current_uptime
+        data = self.coordinator.data or {}
+        uptime = (data.get("infos") or {}).get("UpTime")
+        try:
+            current_uptime = int(uptime)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            if (
+                self._previous_uptime is not None
+                and current_uptime < self._previous_uptime
+            ):
+                self._calls.clear()
+                _LOGGER.warning("Livebox has reset, clearing up call log")
+            self._previous_uptime = current_uptime
 
-        max_call_id_in_batch = 0
-        for call in self.coordinator.data["callers"]:
-            call_id = int(call["id"])
-            max_call_id_in_batch = max(max_call_id_in_batch, call_id)
+        for call in data.get("callers") or ():
+            try:
+                call_id = int(call.get("id"))
+                call_time = datetime.datetime.fromisoformat(call.get("date"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if call_id <= 0 or call_id in self._calls or call_time.tzinfo is None:
+                continue
 
-            if call_id > self._max_call_id:
-                call_time = parser.parse(call["date"])
-                call_type = "Call" if call["status"] == "succeeded" else "Missed "
-                call_direction = "to" if call["origin"] == "local" else "from"
+            try:
+                duration = max(0, int(call.get("duration") or 0))
+                call_end = call_time + datetime.timedelta(seconds=duration)
+            except (TypeError, ValueError, OverflowError):
+                call_end = call_time
 
-                self._calls[call_id] = CalendarEvent(
-                    start=call_time,
-                    end=call_time + +datetime.timedelta(seconds=call["duration"]),
-                    summary="{} {} {}".format(
-                        call_type,
-                        call_direction,
-                        call["phone_number"],
-                    ),
-                )
+            call_type = "Call" if call.get("status") == "succeeded" else "Missed "
+            call_direction = "to" if call.get("origin") == "local" else "from"
+            self._calls[call_id] = CalendarEvent(
+                start=call_time,
+                end=call_end,
+                summary=f"{call_type} {call_direction} {call.get('phone_number')}",
+            )
 
-        self._max_call_id = max(max_call_id_in_batch, self._max_call_id)
-
-        return cast(
-            list[CalendarEvent],
-            filter(
-                lambda ev: ev.start > start_date and ev.end < end_date,
-                self._calls.values(),
+        return sorted(
+            (
+                event
+                for event in self._calls.values()
+                if event.start < end_date
+                and (event.end > start_date or event.start == event.end == start_date)
             ),
+            key=lambda event: event.start,
         )

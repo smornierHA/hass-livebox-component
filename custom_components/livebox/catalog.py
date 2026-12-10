@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from homeassistant.util.dt import UTC
 
@@ -24,7 +25,14 @@ _CATALOG_SIGNATURE_ATTR = "_ha_logs_l217c_catalog_signature"
 _CANONICAL_CATALOG_ATTR = "_ha_logs_l217c_canonical_catalog"
 
 _GENERIC_NAMES = {
-    "", "unknown", "none", "n/a", "no name", "device", "équipement", "equipement"
+    "",
+    "unknown",
+    "none",
+    "n/a",
+    "no name",
+    "device",
+    "équipement",
+    "equipement",
 }
 
 
@@ -72,7 +80,9 @@ def parse_static_leases(
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
-            mac_raw = _first_value(node, {"macaddress", "macaddr", "mac", "physaddress"})
+            mac_raw = _first_value(
+                node, {"macaddress", "macaddr", "mac", "physaddress"}
+            )
             ip_raw = _first_value(node, {"ipaddress", "ipaddr", "ipv4address", "ip"})
             mac = normalize_mac(mac_raw)
             if mac and ip_raw:
@@ -121,7 +131,9 @@ async def _strict_inventory(coordinator) -> dict[str, dict[str, Any]]:
         for device in values:
             if not isinstance(device, dict):
                 continue
-            mac = coordinator.normalize_mac(device.get("Key") or device.get("PhysAddress"))
+            mac = coordinator.normalize_mac(
+                device.get("Key") or device.get("PhysAddress")
+            )
             if not mac:
                 continue
             merged = inventory.setdefault(mac, {})
@@ -230,7 +242,9 @@ def _active_by_mac(coordinator) -> dict[str, dict[str, Any]]:
     for key, device in ((coordinator.data or {}).get("devices", {}) or {}).items():
         if not isinstance(device, dict):
             continue
-        mac = coordinator.normalize_mac(key or device.get("Key") or device.get("PhysAddress"))
+        mac = coordinator.normalize_mac(
+            key or device.get("Key") or device.get("PhysAddress")
+        )
         if mac:
             result[mac] = device
     return result
@@ -288,7 +302,9 @@ def _catalog_device(
         if mac in guest_macs or static_guest
         else coordinator.classify_network_type(device, guest_macs)
     )
-    name = preferred_livebox_name(device) or _useful_name((lease or {}).get("name")) or mac
+    name = (
+        preferred_livebox_name(device) or _useful_name((lease or {}).get("name")) or mac
+    )
     if not _useful_name(device.get("Name")):
         device["Name"] = name
     device.update(
@@ -391,7 +407,9 @@ def _publish_catalog(
     }
     for device in (data.get("devices", {}) or {}).values():
         if isinstance(device, dict):
-            device["NetworkType"] = coordinator.classify_network_type(device, guest_macs)
+            device["NetworkType"] = coordinator.classify_network_type(
+                device, guest_macs
+            )
     for device in inventory.values():
         device["NetworkType"] = coordinator.classify_network_type(device, guest_macs)
 
@@ -403,7 +421,9 @@ def _publish_catalog(
     data["catalog_summary"] = {
         "total": len(catalog),
         "active": sum(1 for item in catalog.values() if item.get("active")),
-        "inventory": sum(1 for item in catalog.values() if item.get("inventory_present")),
+        "inventory": sum(
+            1 for item in catalog.values() if item.get("inventory_present")
+        ),
         "static_home": sum(1 for item in catalog.values() if item.get("static_home")),
         "static_guest": sum(1 for item in catalog.values() if item.get("static_guest")),
         "wan_control_supported": sum(
@@ -428,10 +448,14 @@ def _publish_catalog(
 
 def _normalized_inventory_from_data(coordinator) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
-    for key, device in ((coordinator.data or {}).get("device_inventory", {}) or {}).items():
+    for key, device in (
+        (coordinator.data or {}).get("device_inventory", {}) or {}
+    ).items():
         if not isinstance(device, dict):
             continue
-        mac = coordinator.normalize_mac(key or device.get("Key") or device.get("PhysAddress"))
+        mac = coordinator.normalize_mac(
+            key or device.get("Key") or device.get("PhysAddress")
+        )
         if not mac:
             continue
         copy = dict(device)
@@ -555,7 +579,9 @@ def get_catalog_device(coordinator, mac: str) -> dict[str, Any]:
     active = _active_by_mac(coordinator).get(normalized)
     inventory = {
         coordinator.normalize_mac(key): value
-        for key, value in ((coordinator.data or {}).get("device_inventory", {}) or {}).items()
+        for key, value in (
+            (coordinator.data or {}).get("device_inventory", {}) or {}
+        ).items()
         if isinstance(value, dict) and coordinator.normalize_mac(key)
     }.get(normalized)
     source = active or inventory

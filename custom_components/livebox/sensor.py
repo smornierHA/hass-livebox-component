@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, cast
 
 from homeassistant.components.sensor import (
@@ -37,6 +37,8 @@ from .coordinator import LiveboxDataUpdateCoordinator
 from .entity import LiveboxEntity
 from .helpers import find_item
 
+PARALLEL_UPDATES = 0
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -46,6 +48,7 @@ class LiveboxSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[..., Any]
     attrs: dict[str, Callable[..., Any]] | None = None
+    rolling_32_bit: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,38 +59,54 @@ class LiveboxDeviceSensorEntityDescription(SensorEntityDescription):
     attrs: dict[str, Callable[..., Any]] | None = None
 
 
-def get_rolling_32_bit_value_fn(path: str) -> Callable[..., Any]:
-    """Returns a closure function, that extracts a rolling 32-bit value from"""
-    """the coordinator data structure, and tweaks its result so that HASS"""
-    """properly accumulates the total rolling value."""
-    """Meant for monotonically increasing counters: fiber/DSL Tx/Rx, and WiFi Tx/Rx"""
+def get_rolling_32_bit_value_fn(
+    read_fn: Callable[[dict[str, Any]], int | None],
+) -> Callable[[dict[str, Any]], int | None]:
+    """Keep the rollover state of one traffic counter for one entity."""
 
     previous_reading: int = 0
-    previous_uptime: int = 0
+    previous_uptime: int | None = None
     rolls: int = 0
 
-    def value_fn(coordinator_data) -> int:
+    def value_fn(coordinator_data: dict[str, Any]) -> int | None:
         nonlocal previous_reading
         nonlocal previous_uptime
         nonlocal rolls
-        current_uptime = coordinator_data.get("infos", {}).get("UpTime") or 0
-        current_reading = find_item(coordinator_data, path, 0)
+        current_reading = read_fn(coordinator_data)
+        if not isinstance(current_reading, int):
+            return None
 
-        if current_uptime < previous_uptime:
-            # The router has reset, so clear up previous counter value
-            previous_reading = 0
-            rolls = 0
+        current_uptime = find_item(coordinator_data, "infos.UpTime")
+        if isinstance(current_uptime, int):
+            if previous_uptime is not None and current_uptime < previous_uptime:
+                previous_reading = 0
+                rolls = 0
+            previous_uptime = current_uptime
 
         if current_reading < previous_reading:
-            _LOGGER.debug("Rolling over 32-bit integer counter: %s", path)
+            _LOGGER.debug("Rolling over 32-bit integer counter")
             rolls += 1
 
         previous_reading = current_reading
-        previous_uptime = current_uptime
 
         return (rolls << 32) + current_reading
 
     return value_fn
+
+
+def _fiber_power_dbm(coordinator_data: dict[str, Any], key: str) -> float | None:
+    """Return optical power in dBm when the router supplied a usable reading."""
+    value = find_item(coordinator_data, f"fiber_status.{key}")
+    if isinstance(value, int | float) and value != 0:
+        return round(value / 1000, 2)
+    return None
+
+
+def _onu_state(coordinator_data: dict[str, Any]) -> str | None:
+    """Return the optical link state, whose key casing depends on the firmware."""
+    return find_item(coordinator_data, "fiber_status.ONUState") or find_item(
+        coordinator_data, "fiber_status.OnuState"
+    )
 
 
 def get_closure_value_fn(path: str) -> Callable[..., Any]:
@@ -296,7 +315,8 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
         key="wifi_rx",
         name="Wifi Rx",
         icon="mdi:wifi-arrow-down",
-        value_fn=get_rolling_32_bit_value_fn("wifi_stats.RxBytes"),
+        value_fn=get_closure_value_fn("wifi_stats.RxBytes"),
+        rolling_32_bit=True,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         suggested_unit_of_measurement=UnitOfInformation.MEGABYTES,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -308,7 +328,8 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
         key="wifi_tx",
         name="Wifi Tx",
         icon="mdi:wifi-arrow-up",
-        value_fn=get_rolling_32_bit_value_fn("wifi_stats.TxBytes"),
+        value_fn=get_closure_value_fn("wifi_stats.TxBytes"),
+        rolling_32_bit=True,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         suggested_unit_of_measurement=UnitOfInformation.MEGABYTES,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -319,9 +340,7 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
     LiveboxSensorEntityDescription(
         key="fiber_power_rx",
         name="Fiber Power Rx",
-        value_fn=lambda x: round(
-            find_item(x, "fiber_status.SignalRxPower", 0) / 1000, 2
-        ),
+        value_fn=lambda x: _fiber_power_dbm(x, "SignalRxPower"),
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
@@ -343,15 +362,13 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
             "Temperature (°C)": lambda x: find_item(x, "fiber_status.Temperature"),
             "Voltage (V)": lambda x: find_item(x, "fiber_status.Voltage"),
             "Bias (mA)": lambda x: find_item(x, "fiber_status.Bias"),
-            "ONU State": lambda x: find_item(x, "fiber_status.ONUState"),
+            "ONU State": _onu_state,
         },
     ),
     LiveboxSensorEntityDescription(
         key="fiber_power_tx",
         name="Fiber Power Tx",
-        value_fn=lambda x: round(
-            find_item(x, "fiber_status.SignalTxPower", 0) / 1000, 2
-        ),
+        value_fn=lambda x: _fiber_power_dbm(x, "SignalTxPower"),
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         state_class=SensorStateClass.MEASUREMENT,
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
@@ -374,14 +391,15 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
             "Temperature (°C)": lambda x: find_item(x, "fiber_status.Temperature"),
             "Voltage (V)": lambda x: find_item(x, "fiber_status.Voltage"),
             "Bias (mA)": lambda x: find_item(x, "fiber_status.Bias"),
-            "ONU State": lambda x: find_item(x, "fiber_status.ONUState"),
+            "ONU State": _onu_state,
         },
     ),
     LiveboxSensorEntityDescription(
         key="fiber_tx",
         name="Fiber Tx",
         icon=UPLOAD_ICON,
-        value_fn=get_rolling_32_bit_value_fn("fiber_stats.TxBytes"),
+        value_fn=get_closure_value_fn("fiber_stats.TxBytes"),
+        rolling_32_bit=True,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -393,7 +411,8 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
         key="fiber_rx",
         name="Fiber Rx",
         icon=DOWNLOAD_ICON,
-        value_fn=get_rolling_32_bit_value_fn("fiber_stats.RxBytes"),
+        value_fn=get_closure_value_fn("fiber_stats.RxBytes"),
+        rolling_32_bit=True,
         native_unit_of_measurement=UnitOfInformation.BYTES,
         suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -438,25 +457,115 @@ SENSOR_TYPES: Final[list[LiveboxSensorEntityDescription]] = [
         entity_registry_enabled_default=False,
     ),
     # HA-LOGS LIVEBOX L1 — bounded aggregate client sensors.
-    LiveboxSensorEntityDescription(key="clients_online", name="Clients online", value_fn=lambda x: find_item(x, "client_summary.online", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="wifi_clients", name="Wi-Fi clients", value_fn=lambda x: find_item(x, "client_summary.wifi", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="ethernet_clients", name="Ethernet clients", value_fn=lambda x: find_item(x, "client_summary.ethernet", 0), state_class=SensorStateClass.TOTAL),
-    # HA-LOGS LIVEBOX L2.1 — keep guest identities raw/bounded without per-client entities.
-    LiveboxSensorEntityDescription(key="guest_clients", name="Guest clients", value_fn=lambda x: find_item(x, "client_summary.guest", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "client_summary.guest_clients", [])}),
-    LiveboxSensorEntityDescription(key="known_clients", name="Known clients", value_fn=lambda x: find_item(x, "client_summary.known", 0), state_class=SensorStateClass.TOTAL),
-    LiveboxSensorEntityDescription(key="unknown_clients", name="Unknown clients", value_fn=lambda x: find_item(x, "client_summary.unknown", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "client_summary.unknown_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="clients_online",
+        name="Clients online",
+        value_fn=lambda x: find_item(x, "client_summary.online", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="wifi_clients",
+        name="Wi-Fi clients",
+        value_fn=lambda x: find_item(x, "client_summary.wifi", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="ethernet_clients",
+        name="Ethernet clients",
+        value_fn=lambda x: find_item(x, "client_summary.ethernet", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    # HA-LOGS LIVEBOX L2.1 — keep guest identities raw/bounded without per-client
+    # entities.
+    LiveboxSensorEntityDescription(
+        key="guest_clients",
+        name="Guest clients",
+        value_fn=lambda x: find_item(x, "client_summary.guest", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"clients": lambda x: find_item(x, "client_summary.guest_clients", [])},
+    ),
+    LiveboxSensorEntityDescription(
+        key="known_clients",
+        name="Known clients",
+        value_fn=lambda x: find_item(x, "client_summary.known", 0),
+        state_class=SensorStateClass.TOTAL,
+    ),
+    LiveboxSensorEntityDescription(
+        key="unknown_clients",
+        name="Unknown clients",
+        value_fn=lambda x: find_item(x, "client_summary.unknown", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"clients": lambda x: find_item(x, "client_summary.unknown_clients", [])},
+    ),
     # HA-LOGS LIVEBOX L2.4 — router memory inventory, still aggregate-only.
-    LiveboxSensorEntityDescription(key="inventory_clients", name="Inventory clients", value_fn=lambda x: find_item(x, "inventory_summary.total", 0), state_class=SensorStateClass.TOTAL, attrs={"macs": lambda x: find_item(x, "inventory_summary.macs", [])}),
-    LiveboxSensorEntityDescription(key="inventory_unwhitelisted_clients", name="Inventory unwhitelisted clients", value_fn=lambda x: find_item(x, "inventory_summary.unwhitelisted", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "inventory_summary.unwhitelisted_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="inventory_clients",
+        name="Inventory clients",
+        value_fn=lambda x: find_item(x, "inventory_summary.total", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={"macs": lambda x: find_item(x, "inventory_summary.macs", [])},
+    ),
+    LiveboxSensorEntityDescription(
+        key="inventory_unwhitelisted_clients",
+        name="Inventory unwhitelisted clients",
+        value_fn=lambda x: find_item(x, "inventory_summary.unwhitelisted", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "inventory_summary.unwhitelisted_clients", []
+            )
+        },
+    ),
     # HA-LOGS LIVEBOX L2.5 — DHCP static reservations define validated main network.
-    LiveboxSensorEntityDescription(key="dhcp_static_clients", name="DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.total", 0), state_class=SensorStateClass.TOTAL, attrs={"macs": lambda x: find_item(x, "dhcp_static_summary.macs", []), "reservations": lambda x: find_item(x, "dhcp_static_summary.reservations", {})}),
-    LiveboxSensorEntityDescription(key="dhcp_static_unwhitelisted_clients", name="DHCP static unwhitelisted clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.static_only", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.static_only_clients", [])}),
-    LiveboxSensorEntityDescription(key="whitelist_without_dhcp_static_clients", name="Whitelist without DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.whitelist_only", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.whitelist_only_clients", [])}),
-    LiveboxSensorEntityDescription(key="inventory_outside_dhcp_static_clients", name="Inventory outside DHCP static clients", value_fn=lambda x: find_item(x, "dhcp_static_summary.memory_outside_static", 0), state_class=SensorStateClass.TOTAL, attrs={"clients": lambda x: find_item(x, "dhcp_static_summary.memory_outside_static_clients", [])}),
+    LiveboxSensorEntityDescription(
+        key="dhcp_static_clients",
+        name="DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.total", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "macs": lambda x: find_item(x, "dhcp_static_summary.macs", []),
+            "reservations": lambda x: find_item(
+                x, "dhcp_static_summary.reservations", {}
+            ),
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="dhcp_static_unwhitelisted_clients",
+        name="DHCP static unwhitelisted clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.static_only", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.static_only_clients", []
+            )
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="whitelist_without_dhcp_static_clients",
+        name="Whitelist without DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.whitelist_only", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.whitelist_only_clients", []
+            )
+        },
+    ),
+    LiveboxSensorEntityDescription(
+        key="inventory_outside_dhcp_static_clients",
+        name="Inventory outside DHCP static clients",
+        value_fn=lambda x: find_item(x, "dhcp_static_summary.memory_outside_static", 0),
+        state_class=SensorStateClass.TOTAL,
+        attrs={
+            "clients": lambda x: find_item(
+                x, "dhcp_static_summary.memory_outside_static_clients", []
+            )
+        },
+    ),
     LiveboxSensorEntityDescription(
         key="uptime",
         name="Uptime",
-        icon="progress-clock",
+        icon="mdi:progress-clock",
         value_fn=lambda x: find_item(x, "infos.UpTime", 0),
         native_unit_of_measurement=UnitOfTime.SECONDS,
         state_class=SensorStateClass.TOTAL,
@@ -508,6 +617,11 @@ async def async_setup_entry(
     for description in SENSOR_TYPES + sensor_stats:
         if description.key in ["up", "down"] and linktype in ["gpon", "sfp"]:
             continue
+        if description.rolling_32_bit:
+            description = replace(
+                description,
+                value_fn=get_rolling_32_bit_value_fn(description.value_fn),
+            )
         entities.append(LiveboxSensor(coordinator, description))
 
     @callback

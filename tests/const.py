@@ -8,6 +8,8 @@ from homeassistant.helpers.service_info.zeroconf import (
 
 from custom_components.livebox.const import CONF_USE_TLS, CONF_VERIFY_TLS
 
+PC_408_MAC = "02:00:00:00:04:08"
+
 MOCK_USER_INPUT = {
     CONF_USERNAME: "192.168.1.1",
     CONF_PASSWORD: "mock_password",

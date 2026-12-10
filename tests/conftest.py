@@ -83,6 +83,7 @@ def mock_router(request) -> Iterator[MagicMock]:
     with patch("custom_components.livebox.coordinator.AIOSysbus") as mock:
         instance = mock.return_value
         instance.async_connect = AsyncMock(return_value=True)
+        instance.async_logout = AsyncMock(return_value=True)
         instance.async_get_permissions = AsyncMock(
             return_value=api["AIOSysbus.async_get_permissions"]
         )
@@ -203,6 +204,9 @@ def mock_router(request) -> Iterator[MagicMock]:
         )
         instance.dhcp.async_get_dhcp6_status = AsyncMock(
             return_value=api["Dhcp.async_get_dhcp6_status"]
+        )
+        instance.dhcp.async_get_dhcp_staticleases = AsyncMock(
+            return_value=api.get("Dhcp.async_get_dhcp_staticleases", {})
         )
 
         def _mock_dhcp_leases(*args, **kwargs):

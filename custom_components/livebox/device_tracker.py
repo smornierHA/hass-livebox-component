@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
-from homeassistant.components.device_tracker.const import SourceType
-from homeassistant.components.device_tracker.entity import ScannerEntity
+from homeassistant.components.device_tracker import ScannerEntity, SourceType
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import (
@@ -30,7 +33,7 @@ from .catalog import (
 from .const import CONF_TRACKING_TIMEOUT, DEFAULT_TRACKING_TIMEOUT, DOMAIN
 from .coordinator import LiveboxDataUpdateCoordinator
 from .entity import LiveboxEntity
-from .helpers import get_stable_client_name
+from .helpers import get_client_tracker_entry, get_stable_client_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,13 +158,16 @@ async def async_setup_entry(
     # renamed consistently inside HA but do not expose a fake router write.
     entity_registry = er.async_get(hass)
     device_registry = dr.async_get(hass)
-    legacy_authority = coordinator.known_client_keys() | coordinator.managed_client_keys()
+    legacy_authority = (
+        coordinator.known_client_keys() | coordinator.managed_client_keys()
+    )
     mac_by_device_id: dict[str, str] = {}
     mac_by_entity_id: dict[str, str] = {}
     for mac in set(get_catalog(coordinator)) - legacy_authority:
-        entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-        entity_entry = entity_registry.async_get(entity_id) if entity_id else None
-        device_entry = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+        entity_entry = get_client_tracker_entry(entity_registry, entry.entry_id, mac)
+        device_entry = device_registry.async_get_device_by_identifier(
+            (DOMAIN, mac), entry.entry_id
+        )
         if device_entry is not None:
             mac_by_device_id[device_entry.id] = mac
         if entity_entry is not None:
@@ -175,14 +181,27 @@ async def async_setup_entry(
             return
         rename_in_progress.add(mac)
         try:
-            entity_id = entity_registry.async_get_entity_id("device_tracker", DOMAIN, mac)
-            entity_entry = entity_registry.async_get(entity_id) if entity_id else None
-            device_entry = device_registry.async_get_device(identifiers={(DOMAIN, mac)})
+            entity_entry = get_client_tracker_entry(
+                entity_registry, entry.entry_id, mac
+            )
+            device_entry = device_registry.async_get_device_by_identifier(
+                (DOMAIN, mac), entry.entry_id
+            )
 
-            if device_entry is not None and str(device_entry.name_by_user or "").strip() != desired:
-                device_registry.async_update_device(device_entry.id, name_by_user=desired)
-            if entity_entry is not None and str(entity_entry.name or "").strip() != desired:
-                entity_registry.async_update_entity(entity_entry.entity_id, name=desired)
+            if (
+                device_entry is not None
+                and str(device_entry.name_by_user or "").strip() != desired
+            ):
+                device_registry.async_update_device(
+                    device_entry.id, name_by_user=desired
+                )
+            if (
+                entity_entry is not None
+                and str(entity_entry.name or "").strip() != desired
+            ):
+                entity_registry.async_update_entity(
+                    entity_entry.entity_id, name=desired
+                )
 
             record = get_catalog_record(coordinator, mac)
             if not record or not record.get("inventory_present"):
@@ -192,7 +211,8 @@ async def async_setup_entry(
             post = getattr(auth, "post", None) if auth is not None else None
             if not callable(post):
                 _LOGGER.warning(
-                    "Cannot mirror HA rename for %s: authenticated Devices transport unavailable",
+                    "Cannot mirror HA rename for %s: authenticated Devices "
+                    "transport unavailable",
                     mac,
                 )
                 return
@@ -200,14 +220,19 @@ async def async_setup_entry(
             await coordinator.async_refresh()
 
             livebox_device = None
-            for key, candidate in ((coordinator.data or {}).get("device_inventory", {}) or {}).items():
-                if coordinator.normalize_mac(key) == mac and isinstance(candidate, dict):
+            for key, candidate in (
+                (coordinator.data or {}).get("device_inventory", {}) or {}
+            ).items():
+                if coordinator.normalize_mac(key) == mac and isinstance(
+                    candidate, dict
+                ):
                     livebox_device = candidate
                     break
             current = preferred_livebox_name(livebox_device)
             if current != desired:
                 _LOGGER.warning(
-                    "L2.17C HA rename for %s was sent but webui verification returned %r instead of %r",
+                    "L2.17C HA rename for %s was sent but webui verification "
+                    "returned %r instead of %r",
                     mac,
                     current,
                     desired,
@@ -219,7 +244,9 @@ async def async_setup_entry(
 
     async def _device_registry_name_updated(event) -> None:
         data = event.data
-        if data.get("action") != "update" or "name_by_user" not in data.get("changes", {}):
+        if data.get("action") != "update" or "name_by_user" not in data.get(
+            "changes", {}
+        ):
             return
         mac = mac_by_device_id.get(data.get("device_id"))
         if not mac:
@@ -285,7 +312,7 @@ def async_add_new_tracked_entities(
             or normalized_mac
         )
         stable_name = get_stable_client_name(
-            hass, normalized_mac, livebox_initializer
+            hass, coordinator.config_entry.entry_id, normalized_mac, livebox_initializer
         )
         _LOGGER.debug("L2.17C tracker identity: %s (%s)", stable_name, normalized_mac)
         entity = LiveboxDeviceScannerEntity(
@@ -315,6 +342,8 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
     """Represent a canonical Livebox client identity."""
 
     _attr_name = None
+    # HA 2026.11 disables new scanner entities by default.
+    _attr_entity_registry_enabled_default = True
 
     def __init__(
         self,
@@ -455,7 +484,9 @@ class LiveboxDeviceScannerEntity(  # pyrefly: ignore[inconsistent-inheritance]
             self._via_device = via_device
             self.device_entry = dr.async_get(self.hass).async_get_or_create(
                 config_entry_id=self.coordinator.config_entry.entry_id,
-                **cast(DeviceInfo, self.device_info),
+                name=self._stable_name,
+                identifiers={(DOMAIN, self._device_key)},
+                via_device=via_device,
             )
         else:
             self._via_device = via_device

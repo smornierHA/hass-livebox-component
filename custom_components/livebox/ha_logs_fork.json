@@ -1,7 +1,7 @@
 {
   "fork_name": "HA-LOGS Livebox L2.17C",
-  "local_revision": "L2.17C-r1",
-  "release_version": "2.5.7",
+  "local_revision": "L2.17C-r2",
+  "release_version": "2.5.8",
   "repository": "smornierHA/hass-livebox-component",
   "release_branch": "livebox-l2.17c",
   "upstream": {
@@ -12,8 +12,78 @@
       {
         "sha": "ca5c2918cf13ade2787b834331805a3e872f44e0",
         "purpose": "Recorder attribute-volume fix"
+      },
+      {
+        "sha": "95b1d587d7da0db0d68d4535bb67053e14ce9798",
+        "purpose": "Release router sessions during unload, stop and config flows"
+      },
+      {
+        "sha": "68d5ad184e7ea9cab1851e8f0a9fe2f836b28433",
+        "purpose": "Renew the router session after transport failure"
+      },
+      {
+        "sha": "4cd5283a789be53e96bcf7369753f6bc23616196",
+        "purpose": "Port the reauthentication flow"
+      },
+      {
+        "sha": "7d7ff296507c1d7018baf30910e060419b8813b5",
+        "purpose": "Refresh repeater topology periodically"
+      },
+      {
+        "sha": "04ccc5ba74c8d903c7de4d6fd3a9fb36ada40b4f",
+        "purpose": "Retain the repeater map after failed topology builds"
+      },
+      {
+        "sha": "5681599d0dbed01d546bd132b2b8c5e056100228",
+        "purpose": "Reuse one DHCP pool response per update"
+      },
+      {
+        "sha": "53abb926c8ff0ac06643f91c5884ab4a254edf36",
+        "purpose": "Detect a client when the previous refresh was empty"
+      },
+      {
+        "sha": "3396210b6b355fa76b7246c5998d106e83a1cbb7",
+        "purpose": "Handle unavailable Sagemcom optical readings"
+      },
+      {
+        "sha": "024e9cbca51816ef6c9a1b30a6d656c50755cdcd",
+        "purpose": "Correct GPON voltage and ONU state"
+      },
+      {
+        "sha": "5f91620d0c69075603f607321be69fae328d2abe",
+        "purpose": "Return defaults for incomplete nested data"
+      },
+      {
+        "sha": "7354ce1bc546413715d1a92c702c1491d2b9e567",
+        "purpose": "Route missed-call clearing to loaded config entries"
+      },
+      {
+        "sha": "e06361eb0fd729a71cb7a53745a83402185b9221",
+        "purpose": "Accept call_id and retain the legacy callId field"
+      },
+      {
+        "sha": "b9c97545d46f1c8d3a61a94dd60baa8e07c6e91c",
+        "purpose": "Keep rolling counter state per entity"
+      },
+      {
+        "sha": "c4fa3de9ce9976e1be5f47e00690d519f7750a88",
+        "purpose": "Include calls overlapping the calendar window"
+      },
+      {
+        "sha": "813468adf013371074bf581f0034247eb0dbf2ea",
+        "purpose": "Redact additional diagnostic identifiers"
+      },
+      {
+        "sha": "3bbaf5af9eb85c44c244489ea43614ad43ecf0e0",
+        "purpose": "Convert interface bit counts to megabits per second"
+      },
+      {
+        "sha": "0fcf5aaa9de45e150ba981774feaa55e8ffd5bbb",
+        "purpose": "Update client-to-repeater links without unpacking DeviceInfo"
       }
-    ]
+    ],
+    "reviewed_release": "3.0.3",
+    "reviewed_commit": "f1cc566a1d39a399f84d56a822bd3e313ca6a5e4"
   },
   "direct_upstream_hacs_update_allowed": false,
   "runtime_domain": "livebox",
@@ -22,25 +92,28 @@
     "__init__.py",
     "binary_sensor.py",
     "button.py",
+    "calendar.py",
     "catalog.py",
     "config_flow.py",
     "const.py",
     "coordinator.py",
     "device_tracker.py",
+    "diagnostics.py",
     "entity.py",
     "ha_logs_fork.json",
     "helpers.py",
     "l217c_services.py",
     "manifest.json",
     "sensor.py",
-    "switch.py"
+    "services.yaml",
+    "strings.json",
+    "switch.py",
+    "translations/en.json",
+    "translations/fr.json",
+    "translations/nb.json"
   ],
   "validation_contract": {
-    "canonical_catalog_sources": [
-      "inventory",
-      "static_home",
-      "static_guest"
-    ],
+    "canonical_catalog_sources": ["inventory", "static_home", "static_guest"],
     "ha_name_is_authoritative": true,
     "purge_requires_all_sources_fresh": true,
     "wan_switch_requires_inventory_support": true,
@@ -48,10 +121,7 @@
   },
   "development_tooling": {
     "source_commit": "ff5e44501618994f20492bdab0ec80bbc4467e3c",
-    "files": [
-      "pyproject.toml",
-      "uv.lock"
-    ],
+    "files": ["pyproject.toml", "uv.lock"],
     "purpose": "Python 3.14 CI/test dependency refresh only; no upstream runtime code merged"
   }
 }
